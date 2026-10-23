@@ -156,6 +156,21 @@ def test_stream_source_unreachable(tmp_path):
         list(src.frames(threading.Event()))
 
 
+def test_stream_error_does_not_leak_credentials(monkeypatch):
+    src = StreamSource(
+        "rtsp://admin:s3cret@127.0.0.1:9/live?token=abc",
+        2.0,
+        reconnect_attempts=0,
+        reconnect_delay_s=0.0,
+    )
+    monkeypatch.setattr(src, "_open", lambda: None)  # unreachable camera, without network I/O
+    with pytest.raises(SourceError) as exc:
+        list(src.frames(threading.Event()))
+    msg = str(exc.value)
+    assert "s3cret" not in msg and "admin" not in msg and "abc" not in msg
+    assert "rtsp://***@127.0.0.1:9/live" in msg
+
+
 def test_stream_source_samples_on_media_time(tmp_path):
     p = write_video(tmp_path / "v.mp4", n=30, fps=10.0)  # 3 s of media, decodes in milliseconds
     src = StreamSource(str(p), sample_fps=2.0, reconnect_attempts=0, reconnect_delay_s=0.0)

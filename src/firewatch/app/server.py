@@ -28,7 +28,6 @@ import json
 import logging
 import mimetypes
 import re
-import shutil
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +42,7 @@ from firewatch.app.store import Store
 log = logging.getLogger("firewatch.app")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]+\.(jpg|mp4)$")
+RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
 STARTED = time.time()
 DRAIN_LIMIT = 16 * 1024 * 1024
 
@@ -126,16 +126,44 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(status, {"error": {"code": code, "message": message}})
 
     def _send_file(self, path: Path, ctype: str | None = None) -> None:
+        """Send a file; a single ``Range: bytes=`` request gets 206 (browsers need it to seek
+        in the annotated video). Multi-range requests are answered with the whole file."""
         if not path.is_file():
             raise ApiError(404, "not_found", "file not found")
         ctype = ctype or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         size = path.stat().st_size
-        self.send_response(200)
+        start, end, status = 0, size - 1, 200
+        m = RANGE_RE.fullmatch(self.headers.get("Range", "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:  # suffix range: the last N bytes
+                start = max(0, size - int(m.group(2)))
+            if start >= size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = 206
+        length = end - start + 1
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         with path.open("rb") as fh:
-            shutil.copyfileobj(fh, self.wfile)
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _read_json(self) -> dict:
         length = self._content_length(self.app.cfg.api.max_json_bytes)

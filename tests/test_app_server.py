@@ -209,3 +209,35 @@ def test_dashboard_only_calls_existing_routes(running):
         err = (body.get("error") or {}) if isinstance(body, dict) else {}
         code = err.get("code") if isinstance(err, dict) else None
         assert not (st == 404 and code == "not_found" and "no route" in err.get("message", "")), p
+
+
+def test_job_files_support_byte_ranges(running):
+    """Browsers seek in annotated.mp4 with Range requests; the file route must answer 206."""
+    server, _, cfg = running()
+    c = Client(server)
+    _, job = c.req("POST", "/api/jobs", {"video": "clip.mp4"})
+    assert wait_for(lambda: c.req("GET", f"/api/jobs/{job['id']}")[1]["status"] == "completed")
+    data = bytes(range(256)) * 4  # 1024 bytes
+    (cfg.jobs_dir / job["id"] / "annotated.mp4").write_bytes(data)
+    url = f"{c.base}/api/jobs/{job['id']}/files/annotated.mp4"
+
+    def get(rng=None):
+        h = {"Range": rng} if rng else {}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=10) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), e.read()
+
+    st, h, body = get()
+    assert st == 200 and body == data and h["Accept-Ranges"] == "bytes"
+    st, h, body = get("bytes=100-199")
+    assert st == 206 and body == data[100:200] and h["Content-Range"] == "bytes 100-199/1024"
+    st, h, body = get("bytes=1000-")
+    assert st == 206 and body == data[1000:] and h["Content-Length"] == "24"
+    st, h, body = get("bytes=-10")
+    assert st == 206 and body == data[-10:]
+    st, h, body = get("bytes=5000-6000")
+    assert st == 416 and h["Content-Range"] == "bytes */1024"
+    st, _, body = get("bytes=0-1, 5-6")  # multi-range: whole file
+    assert st == 200 and body == data
