@@ -1,4 +1,9 @@
-"""Evaluate a trained checkpoint with Ultralytics' validator and save metrics as JSON."""
+"""Evaluate a trained checkpoint with Ultralytics' validator and save metrics as JSON.
+
+Optionally (``fixed_conf``) also per-class precision/recall at fixed confidence thresholds,
+from the checkpoint's predictions on the same split (firewatch.evaluation.fixed_conf); the E3
+validation guard uses fire recall at 0.35.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from firewatch.data.dfire import DEFAULT_IMAGE_EXTENSIONS
+from firewatch.evaluation.fixed_conf import fixed_conf_metrics, read_yolo_label
 from firewatch.training.metadata import (
     collect_metadata,
     git_state,
@@ -25,6 +32,7 @@ from firewatch.utils.paths import ensure_outside_repo, expand_path
 SPLITS = ("val", "test")
 TEST_LOG_NAME = "test_set_evaluations.jsonl"
 METRICS_NAME = "metrics.json"
+PREDICT_MAX_DET = 300  # as Ultralytics' validator
 
 
 @dataclass(frozen=True)
@@ -43,9 +51,12 @@ class EvalOptions:
     final_test: bool
     allow_network: bool
     class_names: tuple[str, ...]
+    fixed_conf: tuple[float, ...] = ()
+    match_iou: float = 0.5
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        d["fixed_conf"] = list(self.fixed_conf)
         return {k: str(v) if isinstance(v, Path) else v for k, v in d.items()}
 
 
@@ -85,6 +96,12 @@ def resolve_eval_options(args, class_names: list[str]) -> EvalOptions:
         raise ValueError("--batch must be >= 1")
     if not 0.0 <= args.conf < 1.0 or not 0.0 < args.iou <= 1.0:
         raise ValueError("--conf must be in [0, 1) and --iou in (0, 1]")
+    fixed_conf = tuple(sorted(set(getattr(args, "fixed_conf", None) or ())))
+    if any(not 0.0 < c < 1.0 for c in fixed_conf):
+        raise ValueError("--fixed-conf values must be in (0, 1)")
+    match_iou = getattr(args, "match_iou", None) or 0.5
+    if not 0.0 < match_iou <= 1.0:
+        raise ValueError("--match-iou must be in (0, 1]")
 
     if args.output_dir:
         output_dir = expand_path(args.output_dir)
@@ -113,6 +130,8 @@ def resolve_eval_options(args, class_names: list[str]) -> EvalOptions:
         final_test=args.final_test,
         allow_network=args.allow_network,
         class_names=tuple(class_names),
+        fixed_conf=fixed_conf,
+        match_iou=match_iou,
     )
 
 
@@ -135,6 +154,62 @@ def metrics_to_dict(metrics) -> dict:
             "speed_ms_per_image": metrics.speed,
         }
     )
+
+
+def split_images(data_yaml: Path, split: str) -> list[tuple[Path, Path]]:
+    """(image, YOLO label path) for a split stored as <root>/<split dir>/images (a view)."""
+    data = yaml.safe_load(data_yaml.read_text(encoding="utf-8"))
+    rel = data.get(split)
+    if not isinstance(rel, str):
+        raise PreflightError(f"{data_yaml}: split {split!r} must be one directory")
+    images_dir = Path(data["path"]) / rel
+    if images_dir.name != "images":
+        raise PreflightError(f"{images_dir}: expected an images/ directory with labels/ beside it")
+    return [
+        (img, images_dir.parent / "labels" / f"{img.stem}.txt")
+        for img in sorted(images_dir.iterdir())
+        if img.suffix.lower() in DEFAULT_IMAGE_EXTENSIONS
+    ]
+
+
+def predict_fixed_conf(model, opts: EvalOptions) -> dict:
+    """Per-class precision/recall at each ``opts.fixed_conf`` threshold on ``opts.split``."""
+    pairs = split_images(opts.data, opts.split)
+    images = []
+    for start in range(0, len(pairs), opts.batch):
+        chunk = pairs[start : start + opts.batch]
+        results = model.predict(
+            source=[str(p) for p, _ in chunk],
+            conf=min(opts.fixed_conf),
+            iou=opts.iou,
+            imgsz=opts.imgsz,
+            device=opts.device,
+            max_det=PREDICT_MAX_DET,
+            verbose=False,
+        )
+        if len(results) != len(chunk):
+            raise RuntimeError(f"predict returned {len(results)} results for {len(chunk)} images")
+        for (img, label), r in zip(chunk, results, strict=True):
+            if getattr(r, "path", None) and Path(r.path).name != img.name:
+                raise RuntimeError(f"predict result {r.path} does not belong to {img}")
+            b = r.boxes
+            preds = [
+                (int(c), float(s), tuple(float(v) for v in box))
+                for c, s, box in zip(b.cls.tolist(), b.conf.tolist(), b.xyxyn.tolist(), strict=True)
+            ]
+            images.append((preds, read_yolo_label(label)))
+    return {
+        "per_threshold": fixed_conf_metrics(
+            images, opts.class_names, opts.fixed_conf, opts.match_iou
+        ),
+        "settings": {
+            "thresholds": list(opts.fixed_conf),
+            "match_iou": opts.match_iou,
+            "nms_iou": opts.iou,
+            "max_det": PREDICT_MAX_DET,
+            "images": len(images),
+        },
+    }
 
 
 def run_evaluation(opts: EvalOptions, require_view: bool = True) -> dict:
@@ -168,6 +243,11 @@ def run_evaluation(opts: EvalOptions, require_view: bool = True) -> dict:
         save_json=False,
         verbose=True,
     )
+    metrics_dict = metrics_to_dict(metrics)
+    if opts.fixed_conf:
+        fc = predict_fixed_conf(model, opts)
+        metrics_dict["fixed_conf"] = fc["per_threshold"]
+        metrics_dict["fixed_conf_settings"] = fc["settings"]
     result = {
         "split": opts.split,
         "final_test": opts.final_test,
@@ -176,7 +256,7 @@ def run_evaluation(opts: EvalOptions, require_view: bool = True) -> dict:
         "checkpoint": str(opts.weights),
         "checkpoint_sha256": sha256_file(opts.weights),
         "options": opts.to_dict(),
-        "metrics": metrics_to_dict(metrics),
+        "metrics": metrics_dict,
         "git": {k: v for k, v in git_state().items() if k != "diff"},
         "environment": collect_metadata(),
     }

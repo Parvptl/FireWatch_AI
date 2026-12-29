@@ -1,0 +1,19 @@
+# E1 (Stage 3): E0' + at most 1,500 reviewed hard negatives in TRAIN only. Everything else is
+# identical to E0' (seeds, COCO initialisation, imgsz, batch, optimizer behaviour, update
+# budget). See configs/e0p_c1v2.yaml for the C1 v2 caveat (reduced leakage, not leak-free).
+#
+# extra_manifest / extra_manifest_sha256 are filled in from the validated provenance manifest
+# (scripts/build_manifest.py) after review; until then the view cannot be built.
+# epochs is set so that the update budget equals E0' (45,900 batches):
+#   python scripts/update_budget.py --reference-images 14676 --images <train images> \
+#       --batch 32 --reference-epochs 100
+extends: e0p_c1v2.yaml
+
+composite:
+  extra_manifest: null          # FILL: <stage3 manifest dir>/manifest.csv
+  extra_manifest_sha256: null   # FILL: manifest.sha256
+  extra_cap: 1500
+  output: ~/datasets/views/dfire_c1v2_e1
+
+train:
+  epochs: null                  # FILL with scripts/update_budget.py (about 91 for 16,176 images)

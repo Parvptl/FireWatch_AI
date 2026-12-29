@@ -1,0 +1,30 @@
+# PROPOSED E3-A control (Experiment C, light-source hard negatives; pre-registration draft
+# 2026-11-01). Not approved for training. Same data as E0' (configs/e0p_cont_r1.yaml: D-Fire
+# view v2 train minus every protected image, 12,059 images; val = original D-Fire val, 3,099).
+#
+# Fixed schedule shared by every E3 arm (only epochs differ, for an equal update budget):
+#   MuSGD lr0 0.001 -> lrf 0.1, momentum 0.9, 1 warm-up epoch with warmup_bias_lr 0,
+#   close_mosaic 10, imgsz 960, batch 32, start from the deployed best.pt (sha256 416827ea...).
+#   patience 0: no early stopping, every run trains all its epochs, so close_mosaic is reached.
+#   checkpoint last: the model of a run is last.pt (final epoch), fixed in advance. D-Fire val
+#   is a guard only (scripts/evaluate.py --fixed-conf 0.35, then scripts/check_val_guard.py:
+#   mAP50-95 drop <= 0.010 and fire recall at 0.35 drop <= 0.02; any failing seed fails the arm).
+# Update budget: 30 x ceil(12,059 / 32) = 30 x 377 = 11,310 batches. E3-B/E3-C use
+#   scripts/update_budget.py with their final image counts (within +-1 %).
+# Seeds 42, 43, 44 on L40 GPUs only. Train ONLY after approval:
+#   python scripts/train.py --config configs/e3a_ft.yaml \
+#       --data ~/datasets/views/dfire_cont_e0p_r1/data.yaml --seed 42 --name e3a_ft-s42
+extends: e0p_cont_r1.yaml
+
+train:
+  optimizer: MuSGD
+  epochs: 30
+  patience: 0
+  checkpoint: last
+  hyperparameters:
+    lr0: 0.001
+    lrf: 0.1
+    momentum: 0.9
+    warmup_epochs: 1.0
+    warmup_bias_lr: 0.0
+    close_mosaic: 10

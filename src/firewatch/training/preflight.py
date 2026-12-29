@@ -117,6 +117,15 @@ def check_data_yaml(
             raise PreflightError(
                 f"{root_path / MANIFEST_NAME}: built for classes {manifest.get('class_names')}"
             )
+        if manifest.get("format_version") == 2:
+            from firewatch.data.composite_view import verify_composite_view
+
+            try:
+                verify_composite_view(root_path, manifest)
+            except ViewError as exc:
+                raise PreflightError(f"composite view check failed: {exc}") from exc
+            if "test" in data:
+                raise PreflightError(f"{path}: composite views must not define a test split")
     return data
 
 

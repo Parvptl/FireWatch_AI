@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from importlib import metadata as importlib_metadata
@@ -83,6 +84,27 @@ def amp_check_status() -> dict:
     }
 
 
+def dataset_view_record(data_yaml: Path) -> dict:
+    """Hashes identifying the training data: data YAML, view manifest, composite inputs."""
+    out = {"data_yaml": str(data_yaml), "data_yaml_sha256": sha256_file(data_yaml)}
+    try:
+        root = Path(yaml.safe_load(data_yaml.read_text(encoding="utf-8"))["path"])
+        manifest_path = root / "firewatch_view.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError):
+        return out
+    out["view_manifest_sha256"] = sha256_file(manifest_path)
+    out["view_format"] = manifest.get("format_version")
+    if manifest.get("format_version") == 2:
+        out["split_lists"] = manifest.get("split_lists")
+        out["extra"] = manifest.get("extra")
+        out["splits"] = {
+            k: {x: v.get(x) for x in ("images", "background", "external")}
+            for k, v in manifest.get("splits", {}).items()
+        }
+    return out
+
+
 def run_training(opts: TrainOptions, config: dict) -> dict:
     """Train (or resume) and return the final run record, also written to the run dir."""
     run_dir = opts.run_dir
@@ -115,6 +137,8 @@ def run_training(opts: TrainOptions, config: dict) -> dict:
             "note": REPRODUCIBILITY_NOTE,
         },
     }
+    if fresh and opts.data is not None:
+        record["dataset_view"] = dataset_view_record(Path(opts.data))
     if installed != ULTRALYTICS_VERSION:
         record["warnings"] = [
             f"ultralytics {installed} installed; this pipeline was verified with "
@@ -151,8 +175,14 @@ def run_training(opts: TrainOptions, config: dict) -> dict:
         last_checkpoint=str(last) if last.is_file() else None,
         last_checkpoint_sha256=sha256_file(last) if last.is_file() else None,
         final_val_metrics=to_jsonable(getattr(trainer, "metrics", None)),
-        model_selection="best.pt = epoch with the highest val fitness (mAP50-95 in 8.4)",
+        model_selection="best.pt = epoch with the highest val fitness (mAP50-95 in 8.4)"
+        if opts.checkpoint == "best"
+        else "last.pt = final epoch, fixed in advance (patience 0); val is a guard only",
+        checkpoint_policy=opts.checkpoint,
     )
+    chosen = best if opts.checkpoint == "best" else last
+    record["selected_checkpoint"] = str(chosen) if chosen.is_file() else None
+    record["selected_checkpoint_sha256"] = sha256_file(chosen) if chosen.is_file() else None
     if save_dir != run_dir.resolve():
         record.setdefault("warnings", []).append(
             f"Ultralytics saved to {save_dir}, not the expected {run_dir}"

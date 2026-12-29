@@ -1,0 +1,24 @@
+# PROPOSED low-learning-rate fine-tuning schedule for E0' control (Stage 6 review). Not approved for
+# training. Identical in E0', E1 and E1-dedup except epochs (equal update budget).
+#
+# Why not restart the baseline schedule (configs/e0p_cont_r1.yaml): the deployed best.pt was
+# saved at epoch 64 of a linear decay from MuSGD lr 0.01 (head groups x3), i.e. at about
+# lr 0.0037 (head 0.011); a restart warms up to 0.01 (head 0.03) again.
+# Here: explicit MuSGD (same optimizer family as the baseline's 'auto' choice), lr0 0.001
+# decaying linearly to 0.0001 (lrf 0.1), momentum 0.9 (as auto chose), 1 warm-up epoch with
+# warmup_bias_lr 0.0 (as auto set), close_mosaic 10, patience 10.
+# Update budget: E0' 30 x 377 = 11,310 batches; E1 29 x 387 = 11,223 (-0.77 %);
+# E1-dedup 29 x 386 = 11,194 (-1.03 %).
+extends: e0p_cont_r1.yaml
+
+train:
+  optimizer: MuSGD
+  epochs: 30
+  patience: 10
+  hyperparameters:
+    lr0: 0.001
+    lrf: 0.1
+    momentum: 0.9
+    warmup_epochs: 1.0
+    warmup_bias_lr: 0.0
+    close_mosaic: 10

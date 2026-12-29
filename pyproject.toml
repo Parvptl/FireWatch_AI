@@ -26,6 +26,7 @@ train = [
     "ultralytics==8.4.176",
 ]
 dev = [
+    "Pillow>=10",  # data tooling tests (dedup, external sources, composite views)
     "pytest>=8,<9",
     "ruff>=0.17,<0.18",  # pinned minor: formatter output changes between minors
 ]

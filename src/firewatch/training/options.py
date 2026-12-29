@@ -38,6 +38,29 @@ FRESH_RUN_ONLY = (
 # Options Ultralytics allows to change on resume and that this CLI exposes.
 RESUME_OVERRIDABLE = ("device", "workers")
 
+# Optional fine-tuning hyperparameters (config ``train.hyperparameters`` only). They are passed
+# to Ultralytics only when given, so configs without the section train exactly as before.
+# name -> (type, minimum, maximum or None); bools have no range.
+HYPERPARAMETERS = {
+    "lr0": (float, 0.0, 1.0),
+    "lrf": (float, 0.0, 1.0),
+    "momentum": (float, 0.0, 1.0),
+    "weight_decay": (float, 0.0, 1.0),
+    "warmup_epochs": (float, 0.0, None),
+    "warmup_momentum": (float, 0.0, 1.0),
+    "warmup_bias_lr": (float, 0.0, 1.0),
+    "cos_lr": (bool, None, None),
+    "close_mosaic": (int, 0, None),
+    "freeze": (int, 0, None),
+}
+# Ultralytics ignores these when optimizer is 'auto' (it picks lr0 and momentum itself).
+IGNORED_WITH_AUTO = ("lr0", "momentum")
+
+# Which checkpoint of a run is "the model" (config ``train.checkpoint``, recorded in the run
+# record). "best" = Ultralytics' best val fitness epoch (selection on val); "last" = the final
+# epoch, fixed in advance so val is only a guard (E3 pre-registration).
+CHECKPOINT_POLICIES = ("best", "last")
+
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _DEVICE_RE = re.compile(r"^(cpu|\d+)$")
 
@@ -68,6 +91,8 @@ class TrainOptions:
     name: str | None
     resume: Path | None
     allow_network: bool
+    hyperparameters: tuple[tuple[str, object], ...] = ()
+    checkpoint: str = "best"
 
     @property
     def run_dir(self) -> Path:
@@ -82,6 +107,7 @@ class TrainOptions:
             if isinstance(v, Path):
                 d[k] = str(v)
         d["class_names"] = list(self.class_names)
+        d["hyperparameters"] = dict(self.hyperparameters)
         d["run_dir"] = str(self.run_dir)
         return d
 
@@ -98,6 +124,42 @@ def _bool(name: str, value) -> bool:
     if not isinstance(value, bool):
         raise OptionsError(f"{name} must be true or false, got {value!r}")
     return value
+
+
+def validate_hyperparameters(value, optimizer: str) -> tuple[tuple[str, object], ...]:
+    """Check ``train.hyperparameters`` (a mapping) and return it as sorted (name, value) pairs."""
+    if value in (None, {}):
+        return ()
+    if not isinstance(value, dict):
+        raise OptionsError("train.hyperparameters must be a mapping")
+    out = []
+    for key, v in sorted(value.items()):
+        if key not in HYPERPARAMETERS:
+            raise OptionsError(
+                f"train.hyperparameters.{key} is not supported "
+                f"(allowed: {', '.join(HYPERPARAMETERS)})"
+            )
+        kind, lo, hi = HYPERPARAMETERS[key]
+        if kind is bool:
+            v = _bool(key, v)
+        elif kind is int:
+            v = _int(key, v, lo)
+        else:
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise OptionsError(f"{key} must be a number, got {v!r}")
+            v = float(v)
+            if v < lo or (hi is not None and v > hi):
+                raise OptionsError(
+                    f"{key} must be in [{lo}, {hi if hi is not None else 'inf'}], got {v}"
+                )
+        out.append((key, v))
+    ignored = [k for k, _ in out if k in IGNORED_WITH_AUTO]
+    if ignored and optimizer == "auto":
+        raise OptionsError(
+            f"optimizer 'auto' makes Ultralytics ignore {', '.join(ignored)}; set an explicit "
+            "optimizer (for example MuSGD or SGD) to use them"
+        )
+    return tuple(out)
 
 
 def validate_device(value) -> str:
@@ -174,6 +236,18 @@ def resolve_train_options(cfg: dict, args, config_path: str | Path) -> TrainOpti
                 f"name must match {_NAME_RE.pattern} (letters, digits, '.', '_', '-'), got {name!r}"
             )
 
+    checkpoint = train.get("checkpoint", "best")
+    if checkpoint not in CHECKPOINT_POLICIES:
+        raise OptionsError(
+            f"train.checkpoint must be one of {', '.join(CHECKPOINT_POLICIES)}, got {checkpoint!r}"
+        )
+    patience_value = pick("patience", 20)
+    if checkpoint == "last" and patience_value != 0:
+        raise OptionsError(
+            "train.checkpoint 'last' needs patience 0: early stopping would make the final "
+            "epoch depend on val"
+        )
+
     class_names = cfg.get("dataset", {}).get("class_names") or []
     return TrainOptions(
         config_path=config_path,
@@ -196,6 +270,8 @@ def resolve_train_options(cfg: dict, args, config_path: str | Path) -> TrainOpti
         name=name,
         resume=expand_path(resume) if resume is not None else None,
         allow_network=bool(getattr(args, "allow_network", False)),
+        hyperparameters=validate_hyperparameters(train.get("hyperparameters"), optimizer),
+        checkpoint=checkpoint,
     )
 
 
@@ -224,4 +300,5 @@ def ultralytics_train_kwargs(opts: TrainOptions) -> dict:
         "cache": False,
         "val": True,
         "verbose": True,
+        **dict(opts.hyperparameters),
     }

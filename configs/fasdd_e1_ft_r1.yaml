@@ -1,0 +1,33 @@
+# FASDD + E1 transfer learning (requested and approved 2026-11-06; record in
+# ~/firewatch_runs/analysis/fasdd_e1_ft_r1_20261106T162627Z/DECISION.md).
+#
+# EXPLORATORY, outside the E3' protocol: the E1 review round is void (kappa 0.663 < 0.80). The 915 E1
+# images answered clean are used on the user's explicit decision; they are NOT verified_single.
+# Data: view ~/datasets/views/fasdd_e1_r1 = fasdd_full_r1 train (122,450) + E1 (915, empty labels).
+# Val: D-Fire val only because the trainer needs a val split; it overlaps FASDD, monitoring only.
+# Start: FASDD full r1 last.pt (sha256 aca277d4...). Schedule as PREFLIGHT_REPORT.md §6 of
+#   aau_e1_seq_prep_20261105T005520Z: MuSGD lr0 0.0002 -> lrf 0.1, 10 epochs, close_mosaic 0.
+# Train:
+#   FIREWATCH_VIEW_DIR=~/datasets/views/fasdd_e1_r1 SBATCH_PARTITION=normal \
+#   SBATCH_TIMELIMIT=06:00:00 SBATCH_JOB_NAME=fw-fasdd-e1-s42 \
+#   bash slurm/submit.sh train configs/fasdd_e1_ft_r1.yaml --seed 42 --name fasdd_e1_ft_r1-s42
+extends: baseline.yaml
+
+train:
+  weights: ~/firewatch_runs/fasdd_full_r1-s42/weights/last.pt
+  imgsz: 960
+  batch: 32
+  epochs: 10
+  patience: 0
+  checkpoint: last
+  optimizer: MuSGD
+  seed: 42
+  deterministic: true
+  amp: true
+  hyperparameters:
+    lr0: 0.0002
+    lrf: 0.1
+    momentum: 0.9
+    warmup_epochs: 1.0
+    warmup_bias_lr: 0.0
+    close_mosaic: 0

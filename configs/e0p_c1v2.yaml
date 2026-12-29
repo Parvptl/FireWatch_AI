@@ -1,0 +1,38 @@
+# E0' (Stage 3): reduced-leakage control. YOLO26n, 960 px, COCO initialisation, D-Fire only,
+# on the C1 v2 split (train / val_calib for model selection / val_eval reported only).
+#
+# C1 v2 is NOT a leakage-free split. It failed its acceptance review (Stage 1D): about 48 % of
+# its web/public validation images still have a same-video training image, and it contains
+# no fixed-camera (AoF) fire. It is used only as a *reduced-leakage control* so that E0' and
+# E1 differ in exactly one variable (the reviewed hard negatives). Absolute numbers on it are
+# in-distribution sanity metrics, not generalisation estimates.
+#
+# Build the view:  python scripts/build_composite_view.py --config configs/e0p_c1v2.yaml
+# Train (only after approval):
+#   python scripts/train.py --config configs/e0p_c1v2.yaml \
+#       --data ~/datasets/views/dfire_c1v2/data.yaml --seed 42 --name e0p_c1v2-s42
+extends: baseline.yaml
+
+composite:
+  base_view: ~/datasets/dfire_view_v2
+  split_lists:
+    train: ~/firewatch_runs/analysis/stage1d_c1v2_20261019T164258Z/lists/train.txt
+    val: ~/firewatch_runs/analysis/stage1d_c1v2_20261019T164258Z/lists/val_calib.txt
+    val_eval: ~/firewatch_runs/analysis/stage1d_c1v2_20261019T164258Z/lists/val_eval.txt
+  extra_manifest: null
+  extra_cap: 0
+  max_background_share: 0.5
+  protected_distance: 4
+  output: ~/datasets/views/dfire_c1v2
+
+train:
+  weights: ~/firewatch_weights/yolo26n.pt   # COCO initialisation (same for E0' and E1)
+  imgsz: 960
+  batch: 32
+  epochs: 100          # update budget = ceil(14,676 / 32) * 100 = 45,900 batches
+  patience: 20
+  optimizer: auto      # Ultralytics 8.4.176 picks MuSGD(lr=0.01, momentum=0.9) when
+                       # ceil(N/64) * epochs > 10,000 (here 23,000); verified from the log
+                       # with scripts/compare_runs.py, not assumed
+  deterministic: true
+  amp: true

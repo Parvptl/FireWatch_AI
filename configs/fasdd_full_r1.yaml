@@ -1,0 +1,30 @@
+# FASDD full-collection training run (requested and approved 2026-11-05; record in
+# ~/firewatch_runs/analysis/fasdd_train_r1_20261105T144141Z/DECISION.md).
+#
+# Data: view ~/datasets/views/fasdd_full_r1, built by that record's code/build_fasdd_view.py:
+#   FASDD_CV + FASDD_UAV + FASDD_RS (satellite RGB), published train+val+test all merged into
+#   train, one copy per SHA-256, classes remapped to FireWatch 0 = smoke, 1 = fire.
+#   No D-Fire/AAU overlap filtering, on the user's decision: evaluation will use a new,
+#   independent dataset. FASDD_CV contains 5,748 D-Fire images (850 val, 1,097 test), so D-Fire
+#   val/test scores of this model are contaminated and are NOT a valid guard.
+# Val: D-Fire val (3,099) only because the trainer needs a val split; monitoring only.
+#   patience 0 + checkpoint last: val never selects or stops the run.
+# Start: AAU fine-tune s44 last.pt (sha256 857dba9d...). Otherwise the baseline recipe:
+#   imgsz 960, batch 32, optimizer auto, 100 epochs, seed 42.
+# Train (gpu04, L40; 24 h limit, resume with FIREWATCH_RESUME if it is cut):
+#   FIREWATCH_VIEW_DIR=~/datasets/views/fasdd_full_r1 SBATCH_PARTITION=gpu04 \
+#   SBATCH_TIMELIMIT=24:00:00 SBATCH_JOB_NAME=fw-fasdd-s42 \
+#   bash slurm/submit.sh train configs/fasdd_full_r1.yaml --seed 42 --name fasdd_full_r1-s42
+extends: baseline.yaml
+
+train:
+  weights: ~/firewatch_runs/aau_ft_r1-s44/weights/last.pt
+  imgsz: 960
+  batch: 32
+  epochs: 100
+  patience: 0
+  checkpoint: last
+  optimizer: auto
+  seed: 42
+  deterministic: true
+  amp: true

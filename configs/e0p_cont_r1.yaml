@@ -1,0 +1,46 @@
+# E0' (Stage 6): controlled CONTINUED-TRAINING control for E1. It starts from the deployed
+# baseline checkpoint and trains on D-Fire only; E1 differs only by the added FireAndSmoke
+# hard negatives (configs/e1_cont_r1.yaml).
+#
+# Start weights: ~/firewatch_runs/baseline_imgsz960/weights/best.pt
+#   (sha256 416827ea0d938ec39617a013ba57b17e31d1c6bf3f50e6fb818e4e15ede56b1a; read only, the
+#   runner records start_weights_sha256 in the run metadata). The deployed file is not changed;
+#   runs write to a new run directory.
+# Splits (stage3_execution_20261030T114618Z/e1_dataset_r1/lists):
+#   train = D-Fire view v2 train minus every protected image (D-Fire val and C1 v2
+#           val_calib/val_eval): 12,059 images, all already seen by the baseline
+#   val   = D-Fire view v2 val (original D-Fire val, 3,099): model selection only. The baseline
+#           never trained on it (it selected its best epoch on it).
+#   The C1 v2 val lists are NOT usable here: the baseline was trained on 2,063 of their images.
+# Same architecture (YOLO26n), imgsz 960, batch 32, optimizer auto (MuSGD lr 0.01, momentum
+# 0.9 predicted; verify from the log with scripts/compare_runs.py), seed 42, 100 epochs, patience
+# 20 as the baseline. The learning-rate schedule (warmup, lr0, close_mosaic) restarts from the
+# baseline weights; both arms do the same.
+#
+# Build the view:  python scripts/build_composite_view.py --config configs/e0p_cont_r1.yaml
+# Train ONLY after approval:
+#   python scripts/train.py --config configs/e0p_cont_r1.yaml \
+#       --data ~/datasets/views/dfire_cont_e0p_r1/data.yaml --seed 42 --name e0p_cont_r1-s42
+extends: baseline.yaml
+
+composite:
+  base_view: ~/datasets/dfire_view_v2
+  split_lists:
+    train: ~/firewatch_runs/analysis/stage3_execution_20261030T114618Z/e1_dataset_r1/lists/train_dfire_unprotected.txt
+    val: ~/firewatch_runs/analysis/stage3_execution_20261030T114618Z/e1_dataset_r1/lists/val_dfire_original.txt
+  extra_manifest: null
+  extra_cap: 0
+  max_background_share: 0.5
+  protected_distance: 4
+  output: ~/datasets/views/dfire_cont_e0p_r1
+
+train:
+  weights: ~/firewatch_runs/baseline_imgsz960/weights/best.pt
+  imgsz: 960
+  batch: 32
+  epochs: 100          # update budget = ceil(12,059 / 32) * 100 = 37,700 batches
+  patience: 20
+  optimizer: auto
+  seed: 42
+  deterministic: true
+  amp: true

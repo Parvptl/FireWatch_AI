@@ -1,0 +1,18 @@
+# E1-dedup (Stage 6 sensitivity variant, PROPOSED): E0' + 262 machine-policy approved
+# FireAndSmoke hard negatives, one representative per Stage 4 near-duplicate cluster of the
+# 322-image E1 (e1dedup_dataset_r1/dedup_selection.csv). Same approvals as E1 (no human review;
+# record ids reused), nothing newly approved. Everything else is identical to E0' / E1.
+# epochs keeps the update budget equal to E0' (37,700 batches):
+#   python scripts/update_budget.py --reference-images 12059 --reference-epochs 100 \
+#       --images 12321 --batch 32      -> 98 epochs, 37,828 batches (+0.34 %)
+extends: e0p_cont_r1.yaml
+
+composite:
+  extra_manifest: ~/firewatch_runs/analysis/stage3_execution_20261030T114618Z/e1dedup_dataset_r1/provenance_manifest/manifest.csv
+  extra_manifest_sha256: ba067c3d9daffc8d138b868428351cb22d7e073f0b844a7e0f9a6f7444093b1a
+  extra_cap: 1500
+  allow_machine_policy_negatives: true
+  output: ~/datasets/views/dfire_cont_e1dedup_r1
+
+train:
+  epochs: 98

@@ -312,6 +312,7 @@ def load_view_manifest(view_root: str | Path) -> dict:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ViewError(f"{path}: invalid JSON: {exc}") from exc
-    if manifest.get("format_version") != VIEW_FORMAT_VERSION:
+    # 1 = single-source view (this module); 2 = composite view (firewatch.data.composite_view)
+    if manifest.get("format_version") not in (VIEW_FORMAT_VERSION, 2):
         raise ViewError(f"{path}: unsupported view format {manifest.get('format_version')!r}")
     return manifest

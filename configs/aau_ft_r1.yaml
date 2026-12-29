@@ -1,0 +1,30 @@
+# PROPOSED AAU negative fine-tune (requested 2026-11-04; NOT the E3′ pre-registered arm). Not
+# approved for training. E3-A control (configs/e3a_ft.yaml) + all 1,086 single-reviewed AAU
+# RainSnow negatives (verified_single, round valid, kappa 1.0). No category quota, balancing or
+# light-streak minimum: one bucket (aau_verified_single); categories are not used. The E3′ path A
+# selection (S1, 0 selected) is unchanged and is not rerun here.
+#
+# Negatives: aau_ft_prep_20261104T093944Z/manifest/provenance (scripts/build_manifest.py with
+#   the intake overlap evidence and --machine-policy; 1,086 train rows, overlap clean,
+#   0 boxes). Training only: the view has no AAU image in val and no test split.
+# Everything else is E3-A: start from the deployed best.pt (sha256 416827ea...), imgsz 960,
+#   batch 32, MuSGD lr0 0.001 -> lrf 0.1, momentum 0.9, 1 warm-up epoch, warmup_bias_lr 0,
+#   close_mosaic 10, patience 0, checkpoint last; val = original D-Fire val (guard only).
+# Update budget: scripts/update_budget.py --reference-images 12059 --reference-epochs 30 \
+#     --images 13145 --batch 32  -> 28 epochs, 11,508 batches (+1.75 %; 27 epochs is -1.88 %,
+#     so +-1 % cannot be met; the closer one is used)
+# Build the view:  python scripts/build_composite_view.py --config configs/aau_ft_r1.yaml
+# Train ONLY after approval, with the E3-A control on the same seeds:
+#   python scripts/train.py --config configs/aau_ft_r1.yaml \
+#       --data ~/datasets/views/dfire_cont_aau_r1/data.yaml --seed 42 --name aau_ft_r1-s42
+extends: e3a_ft.yaml
+
+composite:
+  extra_manifest: ~/firewatch_runs/analysis/aau_ft_prep_20261104T093944Z/manifest/provenance/manifest.csv
+  extra_manifest_sha256: c299e9ca72ea944338ddd5c8aea5775771c080a4aab642216e11a9f57fbbff38
+  extra_cap: 1086
+  allow_machine_policy_negatives: true
+  output: ~/datasets/views/dfire_cont_aau_r1
+
+train:
+  epochs: 28

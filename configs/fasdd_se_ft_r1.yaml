@@ -1,0 +1,33 @@
+# FASDD + SentinelEdge negatives transfer learning (requested and approved 2026-11-08/09; record in
+# ~/firewatch_runs/analysis/sentineledge_neg_r1_20261108T120936Z/DECISION.md).
+#
+# Data: view ~/datasets/views/fasdd_se_r1 = fasdd_full_r1 train (122,450) + 13,974 SentinelEdge traffic-CCTV negatives
+#   (BMD-45, UVH-26, UA-DETRAC at 1 frame/s; empty labels; model-screened, flagged images dropped, not human-reviewed).
+#   Background share 0.483. The SentinelEdge hold-out (6,275, whole camera-proxy groups) is never in this view.
+# Val: D-Fire val only because the trainer needs a val split; it overlaps FASDD, monitoring only.
+# Start: FASDD full r1 last.pt (sha256 aca277d4...). Same schedule as fasdd_e1_ft_r1 for comparability:
+#   MuSGD lr0 0.0002 -> lrf 0.1, 1 warm-up epoch, close_mosaic 0, 10 epochs, patience 0, checkpoint last.
+# Train:
+#   FIREWATCH_VIEW_DIR=~/datasets/views/fasdd_se_r1 SBATCH_PARTITION=normal \
+#   SBATCH_TIMELIMIT=08:00:00 SBATCH_JOB_NAME=fw-fasdd-se-s42 \
+#   bash slurm/submit.sh train configs/fasdd_se_ft_r1.yaml --seed 42 --name fasdd_se_ft_r1-s42
+extends: baseline.yaml
+
+train:
+  weights: ~/firewatch_runs/fasdd_full_r1-s42/weights/last.pt
+  imgsz: 960
+  batch: 32
+  epochs: 10
+  patience: 0
+  checkpoint: last
+  optimizer: MuSGD
+  seed: 42
+  deterministic: true
+  amp: true
+  hyperparameters:
+    lr0: 0.0002
+    lrf: 0.1
+    momentum: 0.9
+    warmup_epochs: 1.0
+    warmup_bias_lr: 0.0
+    close_mosaic: 0

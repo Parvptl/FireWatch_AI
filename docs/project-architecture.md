@@ -11,19 +11,40 @@ to video streams.
 ```
 configs/baseline.yaml            dataset, prepare and train settings
 configs/smoke_test.yaml          extends baseline: 2 epochs, full train split
+configs/sources.yaml             external data sources: role, licence tier, class map, citation
+configs/e0p_c1v2.yaml            E0': reduced-leakage control on the C1 v2 split
+configs/e1_hardneg.yaml          E1: E0' + <= 1,500 reviewed hard negatives (train only)
+configs/mining/*.yaml            hard-negative selection: cap, quotas, holdout, rounds
 constraints/cluster-torch.txt    pins torch/torchvision during pip installs
 src/firewatch/
   data/yolo.py                   YOLO label parsing, coordinate conversion
   data/dfire.py                  split scanning / validation
   data/yolo_view.py              sanitised, linked training view + manifest
+  data/dedup.py                  exact (SHA-256) and near-duplicate (dHash) detection
+  data/sources.py                external dataset readers (YOLO/VOC/COCO), class maps
+  data/mining.py                 hard-negative selection, review merging, quotas
+  data/provenance.py             provenance manifest: groups, decisions, validation
+  data/composite_view.py         D-Fire split lists + train-only reviewed external images
   training/options.py            CLI/config resolution and validation
   training/preflight.py          pre-import checks: data YAML, weights, output paths
   training/metadata.py           provenance: git, versions, GPU, hashes
   training/runner.py             Ultralytics training (lazy import, offline mode)
+  training/budget.py             equal optimizer-update budgets, auto-optimizer prediction
   evaluation/evaluate.py         Ultralytics validation, per-class metrics, test guard
   utils/config.py                YAML loading with `extends:`
   utils/paths.py                 path expansion, "outside the repo" checks
 scripts/prepare_data.py          validate; --output-dir builds the view
+scripts/audit_duplicates.py      read-only duplicate/leakage audit across splits and datasets
+scripts/register_source.py       verify, extract and record a downloaded external dataset
+scripts/audit_source.py          per-source counts, classes, sizes, groups, contact sheets
+scripts/check_overlap.py         screen images against protected sets (val/test/eval frames)
+scripts/extract_video_frames.py  evaluation-video inventory + 1 frame/s screening cache
+scripts/mine_hard_negatives.py   score candidate negatives, blind two-reviewer package
+scripts/merge_reviews.py         merge reviews, audit, holdout, quota selection
+scripts/build_manifest.py        provenance manifest for external images
+scripts/build_composite_view.py  composite training view from an experiment config
+scripts/update_budget.py         epochs for an equal optimizer-update budget
+scripts/compare_runs.py          verify a controlled pair of runs from their logs
 scripts/train.py                 train / resume / --dry-run
 scripts/evaluate.py              evaluate val (default) or test (--final-test)
 slurm/submit.sh                  creates log dir, calls sbatch

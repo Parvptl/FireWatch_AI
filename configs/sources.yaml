@@ -1,0 +1,159 @@
+# External data sources (Stage 3). Paths are outside the repository; no data is stored here.
+#
+# role:       training_pool (may contribute reviewed images to TRAIN only)
+#             evaluation    (video-level evaluation; never trained on)
+#             diagnostic    (error analysis only; never trained on or reported as a benchmark)
+# tier:       A open licence | B research use on request / academic-only | C published for
+#             research without a formal licence (see the Stage 2 report, Section 0a)
+# class_map:  source class NAME (case-insensitive) -> D-Fire id (0 smoke, 1 fire) or "drop".
+#             A class missing from the map is an error, never silently dropped.
+#             Maps marked "provisional" must be confirmed against the audit before use.
+# screens:    overlap screens scripts/build_manifest.py requires before it accepts the source
+#             (plain dHash always; "rotation": rotation-aware screen; "name": file-name match
+#             against the protected D-Fire lists)
+# licence:    declared: licence stated by the distributor; caveat: known limits of that
+#             statement; redistribute: whether images, frames or contact sheets may leave the
+#             cluster (never into the public repository in any case)
+# internal_splits_as_benchmark: false = the source's own val/test splits must not be reported
+#             as an independent evaluation benchmark
+#
+# Attribution: every report that uses a source cites `citation`.
+
+sources:
+  lfdn:
+    role: training_pool
+    tier: B
+    root: ~/datasets/external/lfdn/raw
+    format: null            # unknown until downloaded (page unreachable from the cluster)
+    class_map: {flame: 1, fire: 1, smoke: 0}   # provisional
+    url: https://mivia.unisa.it/large-fire-dataset-with-negative-samples-lfdn/
+    citation: >-
+      D. Gragnaniello, A. Greco, C. Sansone, B. Vento, "FLAME: fire detection in videos
+      combining a deep neural network with a model-based motion analysis", Neural Computing
+      and Applications 37:6181-6197, 2025, doi:10.1007/s00521-024-10963-z
+  # FireAndSmoke (Catargiu et al.): two Roboflow projects, registered separately with their
+  # export versions. Both exports declare CC BY 4.0 in data.yaml, but the images come from web
+  # videos, web downloads and unnamed public datasets, so the tier stays C until reviewed
+  # (terms record: ~/datasets/external/firesmoke/terms/TERMS_RECORD_20261031.md).
+  # Exports are 640x640 stretched; train splits hold 3 augmented copies per source image
+  # (flip, rotation +-20 deg). Version differs from the paper's links (part1 v2, part2 v1).
+  # Internal val/test splits share near-duplicates with train (v3 10-12 %, v2 38-41 %), and v3
+  # contains D-Fire val/test images and FIRESENSE evaluation-video frames (intake audit
+  # 2026-10-31), hence the rotation and name screens.
+  firesmokedataset_v3:
+    role: training_pool
+    tier: C
+    root: ~/datasets/external/firesmoke/firesmokedataset_v3/raw
+    format: yolo
+    class_map: {fire: 1, smoke: 0, other: drop}   # provisional: names from the export's data.yaml
+    screens: [plain, rotation, name]
+    licence:
+      declared: CC BY 4.0 (Roboflow export data.yaml and README)
+      caveat: >-
+        images come from web videos, web downloads and unnamed public datasets (including
+        D-Fire and FIRESENSE); upstream rights are unverified
+      redistribute: false
+    internal_splits_as_benchmark: false
+    url: https://universe.roboflow.com/catargiuconstantin/firesmokedataset/dataset/3
+    citation: >-
+      C. Catargiu, N. Cleju, I. B. Ciocoiu, "A Comparative Performance Evaluation of YOLO-Type
+      Detectors on a New Open Fire and Smoke Dataset", Sensors 24(17):5597, 2024,
+      doi:10.3390/s24175597 (Roboflow catargiuconstantin/firesmokedataset v3, CC BY 4.0 as declared)
+  firesmokenewdataset_v2:
+    role: training_pool
+    tier: C
+    root: ~/datasets/external/firesmoke/firesmokenewdataset_v2/raw
+    format: yolo
+    class_map: {fire: 1, smoke: 0, other: drop}   # provisional: names from the export's data.yaml
+    screens: [plain, rotation, name]
+    licence:
+      declared: CC BY 4.0 (Roboflow export data.yaml and README)
+      caveat: frames of about 270 web videos; upstream rights are unverified
+      redistribute: false
+    internal_splits_as_benchmark: false
+    url: https://universe.roboflow.com/catargiuconstantin2/firesmokenewdataset/dataset/2
+    citation: >-
+      C. Catargiu, N. Cleju, I. B. Ciocoiu, "A Comparative Performance Evaluation of YOLO-Type
+      Detectors on a New Open Fire and Smoke Dataset", Sensors 24(17):5597, 2024,
+      doi:10.3390/s24175597 (Roboflow catargiuconstantin2/firesmokenewdataset v2, CC BY 4.0 as
+      declared)
+  # AAU RainSnow (Bahnsen & Moeslund): 22 sequences (20 x 5 min, 2 x 4 min) from 7 Danish
+  # intersections, street-lamp-mounted RGB + thermal cameras, 640x480 at 20 fps, day to night,
+  # rain and snow. Light-source negative candidates for Experiment C (no fire class; road users
+  # only). The archive holds the full videos plus 100 COCO-annotated frames per sequence and
+  # modality, twice (top-level and aaurainsnow/ trees are byte-identical). root is the derived
+  # 1 frame/s RGB pool decoded from cam1.mkv (frames_rgb_1fps.DERIVED.json); the raw tree is
+  # under raw/. Split by intersection, fixed 2026-11-01 before mining: Ringvej and Hasserisvej are
+  # held out (secondary evaluation only, never trained on or mined for selection); the other five
+  # intersections are the training pool.
+  aau_rainsnow:
+    role: training_pool
+    tier: A
+    root: ~/datasets/external/aau_rainsnow/frames_rgb_1fps
+    format: none            # derived video frames; the shipped COCO JSON is not read
+    # Shipped COCO annotations (raw tree) hold only these road-user classes; all are dropped.
+    class_map: {person: drop, bicycle: drop, car: drop, motorbike: drop, bus: drop, truck: drop}
+    screens: [plain]
+    licence:
+      declared: CC BY 4.0 (Kaggle record by Aalborg University, version 1)
+      caveat: >-
+        the AAU VBN portal footer reserves "all rights ... including those for text and data
+        mining, AI training" for portal content and names no dataset licence; conflicting
+        wording recorded in terms/TERMS_RECORD_20261101.md, written confirmation from the
+        authors not obtained. Public-road footage with visible people.
+      redistribute: false   # CC BY would allow it with attribution; kept on the cluster by policy
+    internal_splits_as_benchmark: false
+    url: https://www.kaggle.com/datasets/aalborguniversity/aau-rainsnow
+    citation: >-
+      C. H. Bahnsen, T. B. Moeslund, "Rain Removal in Traffic Surveillance: Does it Matter?",
+      IEEE Transactions on Intelligent Transportation Systems, 2018,
+      doi:10.1109/TITS.2018.2872502 (AAU RainSnow, Kaggle doi:10.34740/kaggle/dsv/105294,
+      CC BY 4.0)
+  firesense:
+    role: evaluation
+    tier: A
+    root: ~/datasets/external/firesense/raw
+    format: none
+    class_map: {}
+    url: https://zenodo.org/records/836749
+    citation: >-
+      N. Grammalidis, K. Dimitropoulos, E. Cetin, "FIRESENSE database of videos for flame and
+      smoke detection", Zenodo, 2017, doi:10.5281/zenodo.836749 (CC BY 4.0)
+  kmu:
+    role: evaluation
+    tier: B
+    root: ~/datasets/external/kmu/raw
+    format: none
+    class_map: {}
+    url: https://cvpr.kmu.ac.kr/Dataset/Dataset.htm
+    citation: >-
+      KMU Fire & Smoke Database, KMU CVPR Lab (free for academic research only); cite one of
+      the B. C. Ko et al. papers listed on the dataset page
+  mivia_sdd:
+    role: evaluation
+    tier: B
+    root: ~/datasets/external/mivia_sdd/raw
+    format: none
+    class_map: {}
+    url: https://mivia.unisa.it/datasets/video-analysis-datasets/smoke-detection-dataset/
+    citation: >-
+      P. Carletti, A. Greco, A. Saggese, M. Vento, "A Smart Visual Sensor for Smoke Detection
+      Based on Deep Neural Networks", Sensors 24(14):4519, 2024, doi:10.3390/s24144519
+  rise:
+    role: evaluation
+    tier: A
+    root: ~/datasets/external/rise/raw
+    format: none
+    class_map: {}
+    url: https://uvaauas.figshare.com/articles/dataset/Video_Dataset_for_Project_RISE_Recognizing_Industrial_Smoke_Emissions/31752271
+    citation: >-
+      Y.-C. Hsu et al., "Project RISE: Recognizing Industrial Smoke Emissions", AAAI 35(17):
+      14813-14821, 2021 (dataset CC0)
+  professor_video:
+    role: diagnostic
+    tier: C
+    root: ~/datasets/eval_videos/professor
+    format: none
+    class_map: {}
+    url: course material
+    citation: course material provided by the professor (not redistributed)

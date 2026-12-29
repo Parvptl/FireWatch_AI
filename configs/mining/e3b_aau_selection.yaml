@@ -1,0 +1,42 @@
+# PROPOSED selection for E3-B (AAU RainSnow light-source negatives), as fixed in the E3
+# pre-registration draft (2026-11-01). Used by `scripts/merge_reviews.py --screen` on the
+# automated screen's screen_final.csv (approved 2026-11-01: no human reviewers; admitted frames
+# are provisional_machine, never verified). Not approved for training: the AAU licence decision
+# is still open.
+#
+# Final admitted set N_final <= 600, all shares relative to N_final:
+#   minimum shares by rule category (screen step P3): taillight >= 30 %, wet-road reflection >= 20 %,
+#   headlight glare >= 10 %, light streak >= 5 % (others at most 35 %);
+#   per sequence <= 25 %; per intersection <= 40 %;
+#   N_final is shrunk until every rule holds; below 300 nothing is selected (E3-B is not run).
+# Quotas fill each minimum first (30/20/10/5 % of 600 and 210 for the rest); top_up then uses
+# capacity left by short buckets. Trimming drops coverage images first, then a seeded random
+# choice; model scores never decide.
+# No extra group holdout: the frozen Ringvej/Hasserisvej split already holds out intersections.
+selection:
+  cap_total: 600
+  priority: [taillight, wet_road, glare, streak, other_light]
+  quotas:
+    taillight: 180
+    wet_road: 120
+    glare: 60
+    streak: 30
+    other_light: 210
+  buckets:
+    taillight: [vehicle_rear_light]
+    wet_road: [wet_road_reflection]
+    glare: [headlight_glare]
+    streak: [light_streak]
+    other_light: [street_lamp, illuminated_sign, sun_sunset, cloud_sky, fog_haze, dust_steam,
+                  flag_cloth_red_object, other]
+  top_up: true
+  min_shares: {taillight: 0.30, wet_road: 0.20, glare: 0.10, streak: 0.05}
+  coverage_share: 0.2
+  max_per_group: 150              # groups are sequences: <AAU source>:<Intersection>-<k>_cam1
+  max_group_share: 0.25
+  supergroup_pattern: '^aau_rainsnow:(?P<supergroup>[A-Za-z]+)-\d+_cam1$'
+  max_supergroup_share: 0.40
+  min_total: 300
+  holdout_fraction: 0.0
+  rounds: [e3b_r1]
+  seed: 0

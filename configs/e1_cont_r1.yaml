@@ -1,0 +1,21 @@
+# E1 (Stage 6): E0' (configs/e0p_cont_r1.yaml) + 322 machine-policy approved FireAndSmoke hard
+# negatives (Tier A/B of hard_negative_selection_r1, one canonical image per source image,
+# empty labels) in TRAIN only. Everything else is identical to E0'.
+#
+# These negatives were approved by the machine policy firewatch-stage6-e1-machine-policy-v1
+# WITHOUT human review (decision records: e1_dataset_r1/machine_policy_decisions.jsonl). This is
+# not equivalent to two-person approval; allow_machine_policy_negatives must stay explicit.
+# epochs keeps the update budget equal to E0' (37,700 batches):
+#   python scripts/update_budget.py --reference-images 12059 --reference-epochs 100 \
+#       --images 12381 --batch 32      -> 97 epochs, 37,539 batches (-0.43 %), MuSGD both arms
+extends: e0p_cont_r1.yaml
+
+composite:
+  extra_manifest: ~/firewatch_runs/analysis/stage3_execution_20261030T114618Z/e1_dataset_r1/provenance_manifest/manifest.csv
+  extra_manifest_sha256: 66b9a1fc0ef86821d66c9b6da4d88063d3e5c8f04e0a4d3022914e9265f6b831
+  extra_cap: 1500
+  allow_machine_policy_negatives: true
+  output: ~/datasets/views/dfire_cont_e1_r1
+
+train:
+  epochs: 97

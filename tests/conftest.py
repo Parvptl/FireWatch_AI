@@ -106,7 +106,11 @@ def _isolate_env(monkeypatch):
         "YOLO_AUTOINSTALL",
     ):
         monkeypatch.delenv(var, raising=False)
+    # weights/ legitimately exists in a submission checkout (the final checkpoint); only flag
+    # directories that a test created.
+    existed = {d: (REPO_ROOT / d).exists() for d in ("weights", "runs")}
     yield
     assert "ultralytics" not in sys.modules, "tests must never import ultralytics"
-    for leftover in ("weights", "runs"):
-        assert not (REPO_ROOT / leftover).exists(), f"a test wrote {leftover}/ into the repo"
+    for leftover, before in existed.items():
+        if not before:
+            assert not (REPO_ROOT / leftover).exists(), f"a test wrote {leftover}/ into the repo"

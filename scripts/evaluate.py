@@ -15,6 +15,11 @@ Examples:
     python scripts/evaluate.py --weights ~/firewatch_runs/baseline-001/weights/best.pt \
         --data ~/datasets/dfire_view_v2/data.yaml --split test --final-test
 
+With --fixed-conf 0.35 the checkpoint also predicts on the split and per-class precision and
+recall at that confidence (match IoU --match-iou) are added under metrics.fixed_conf; the E3
+validation guard (scripts/check_val_guard.py) compares fire recall at 0.35 with the deployed
+checkpoint's.
+
 Exit codes: 0 = success, 2 = invalid options or missing prerequisites, 1 = evaluation failed.
 """
 
@@ -39,6 +44,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--conf", type=float, default=0.001, help="confidence threshold for mAP")
     p.add_argument("--iou", type=float, default=0.7, help="NMS IoU threshold")
+    p.add_argument(
+        "--fixed-conf",
+        type=float,
+        action="append",
+        help="also report per-class precision/recall at this confidence (repeatable; E3 guard: "
+        "0.35)",
+    )
+    p.add_argument(
+        "--match-iou", type=float, default=0.5, help="IoU for a true positive in --fixed-conf"
+    )
     p.add_argument("--device", default="0", help="single GPU index or cpu")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--output-dir", help="results directory (outside the repository)")

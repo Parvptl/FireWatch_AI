@@ -1,0 +1,26 @@
+# Hard-negative selection for E1 (first controlled experiment): at most 1,500 reviewed
+# negatives, filled in priority order; unused quota passes down the list.
+# Used by scripts/merge_reviews.py. Later experiments copy this file and change cap_total,
+# quotas (category balance) or rounds (re-mined negatives) without code changes.
+selection:
+  cap_total: 1500
+  priority: [vehicle_lights_reflections, lamps_signs, sun_cloud, fog_dust_flags, other]
+  quotas:
+    vehicle_lights_reflections: 700   # rear/brake lights, headlight glare, wet-road reflections
+    lamps_signs: 400                   # street lamps, illuminated signs and screens
+    sun_cloud: 200
+    fog_dust_flags: 200
+    other: 0
+  buckets:
+    # light_streak added 2026-11-01 (E3); every review category must belong to a bucket
+    vehicle_lights_reflections: [vehicle_rear_light, headlight_glare, wet_road_reflection,
+                                 light_streak]
+    lamps_signs: [street_lamp, illuminated_sign]
+    sun_cloud: [sun_sunset, cloud_sky]
+    fog_dust_flags: [fog_haze, dust_steam, flag_cloth_red_object]
+    other: [other]
+  coverage_share: 0.2      # share of each quota taken from the random coverage sample
+  max_per_group: 25        # images per source group (video/sequence) in the selection
+  holdout_fraction: 0.2    # accepted negatives held out by group for category-wise evaluation
+  rounds: [r1]
+  seed: 0

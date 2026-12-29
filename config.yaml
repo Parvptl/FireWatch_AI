@@ -1,0 +1,33 @@
+# FireWatch-AI final inference configuration (fixed for evaluation).
+# Used by:  python infer.py --source INPUT.mp4 --config config.yaml --output-dir results --device cuda:0 --no-display
+# Relative paths are resolved against the directory of this file.
+
+model:
+  weights: weights/firewatch_final.pt   # YOLO26n fire/smoke detector (see report, "Final model")
+  imgsz: 960                # inference input size (letterboxed long side, pixels)
+  class_names: [smoke, fire]  # class order stored in the checkpoint (0 = smoke, 1 = fire)
+  conf_threshold: 0.25      # boxes below this are not written to predictions.jsonl
+  iou_threshold: 0.7        # NMS IoU
+  max_det: 100              # max boxes per frame
+  cpu_threads: 0            # torch CPU threads (0 = library default)
+
+sampling:
+  sample_fps: 2.0           # processed frames per second of video (stride = round(fps / sample_fps));
+                            # 0 = every frame. Other frames are read but skipped (not decoded).
+
+temporal:                   # per-class event confirmation, causal (current and past frames only)
+  min_confidence: 0.35      # a processed frame "hits" a class if it has a box of that class >= this
+  activate_hits: 3          # alarm when this many hit frames ...
+  activate_window_s: 4.0    # ... fall within this many seconds (incl. the current frame)
+  resolve_gap_s: 10.0       # a confirmed event ends after this long without a hit
+
+alarm:
+  cooldown_s: 30.0          # no new alarm of the same label within this time after the last one
+  labels:                   # detector class -> alarm label
+    smoke: smoke
+    fire: fire
+
+stream:                     # only for --source rtsp://... / http://... / camera index
+  max_duration_s: 0         # 0 = until the stream ends or the process is stopped
+  reconnect_attempts: 5
+  reconnect_delay_s: 2.0
