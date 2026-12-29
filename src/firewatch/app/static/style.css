@@ -391,3 +391,8 @@ dialog p { margin: 0 0 14px; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Detection history ---------- */
+.det.low { opacity: .55; border-style: dashed; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--info); font: inherit; font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: var(--text); }

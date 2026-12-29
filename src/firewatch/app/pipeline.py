@@ -1,7 +1,12 @@
 """Analysis pipeline: source frames -> detector -> event aggregation -> storage and job outputs.
 
 Outputs in the job directory:
-    detections.jsonl   one line per analysed frame that has at least one detection
+    detections.jsonl   one line per analysed frame that has at least one detection, flushed as it
+                       is written: {"frame", "time_s", "ts" (UTC), "job_id", "detections": [{
+                       "class_name", "confidence", "bbox" (x1,y1,x2,y2 px), "qualifying" (counts
+                       towards events), "event_id" (confirmed incident, else null)}]}. Files
+                       written before these fields existed lack "ts", "job_id", "qualifying" and
+                       "event_id"; the API derives the last two for them.
     <event>_alert.jpg  annotated frame at which each event was confirmed (alert time)
     <event>_peak.jpg   annotated frame with the event's highest confidence
     annotated.mp4      analysed frames with boxes (recorded videos only, if enabled)
@@ -17,7 +22,7 @@ from pathlib import Path
 
 from firewatch.app.config import AppConfig
 from firewatch.app.events import EventAggregator
-from firewatch.app.store import Store
+from firewatch.app.store import Store, utc_now
 
 
 class _Annotator:
@@ -91,23 +96,37 @@ def run_analysis(
             d["peak_keyframe_frame"] = frame_idx
             store.upsert_event(job_id, d, alert_frames.get(ev.event_id))
 
+    ended_by = "end_of_input"
     try:
         with (job_dir / "detections.jsonl").open("w", encoding="utf-8") as det_fh:
             for frame in source.frames(stop):
                 dets = detector.predict(frame.image)
                 frames_done += 1
                 last_t = frame.time_s
+                # update first so each box can carry the incident it belongs to
+                upd = agg.update(frame.time_s, frame.index, dets)
                 if dets:
                     det_fh.write(
                         json.dumps(
                             {
                                 "frame": frame.index,
                                 "time_s": round(frame.time_s, 3),
-                                "detections": [d.to_dict() for d in dets],
+                                "ts": utc_now(),
+                                "job_id": job_id,
+                                "detections": [
+                                    {
+                                        **d.to_dict(),
+                                        "qualifying": d.confidence >= cfg.events.min_confidence
+                                        and d.class_name in cfg.model.class_names,
+                                        "event_id": agg.active_event_id(d.class_name),
+                                    }
+                                    for d in dets
+                                ],
                             }
                         )
                         + "\n"
                     )
+                    det_fh.flush()  # every positive frame is visible to the API immediately
                     seen = defaultdict(int)
                     for d in dets:
                         s = per_class.setdefault(
@@ -119,7 +138,6 @@ def run_analysis(
                         seen[d.class_name] += 1
                     for c in seen:
                         per_class[c]["frames_with_detections"] += 1
-                upd = agg.update(frame.time_s, frame.index, dets)
                 need_img = bool(want_video or upd.activated or upd.peak_improved)
                 annotated = ann.draw(frame.image, dets, frame.time_s) if need_img else None
                 if want_video and annotated is not None:
@@ -159,8 +177,20 @@ def run_analysis(
                     )
                     for ev in agg.open_events():
                         persist_event(ev)
+    except BaseException:
+        ended_by = "error"
+        raise
     finally:
-        resolve(agg.finish())
+        # Only a recorded video that played to its end resolves open incidents; any other end
+        # (stop/cancel/shutdown, failure, lost or finished stream) leaves fire unconfirmed.
+        if ended_by != "error":
+            if stop.is_set():
+                ended_by = "stopped"
+            elif getattr(source, "lost", False):
+                ended_by = "stream_lost"
+            elif source.kind == "stream":
+                ended_by = "stream_ended"
+        resolve(agg.finish(ended_by))
         if writer is not None:
             writer.close()
         elapsed = time.monotonic() - t0

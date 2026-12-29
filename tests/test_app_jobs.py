@@ -1,6 +1,7 @@
 """Job lifecycle, queue limits, cancellation, failure handling and persistence across restarts."""
 
 import json
+import time
 
 import pytest
 
@@ -197,4 +198,162 @@ def test_cli_style_manager_does_not_interrupt_live_jobs(tmp_path):
     other.start(warm_model=False, recover=False)
     assert store.get_job(job["id"])["status"] == "running"
     other.shutdown()
+    mgr.shutdown()
+
+
+def _active_event(store, job_id):
+    evs = store.list_events(job_id)
+    return evs and evs[0]["status"] == "active"
+
+
+def test_cancel_with_active_incident_marks_it_interrupted_not_cleared(tmp_path):
+    det = FakeDetector(fire_schedule(range(0, 1000)))
+    cfg, store, mgr = make_manager(tmp_path, det, FakeSource(n_frames=1000, delay=0.01))
+    j = mgr.submit_video("clip.mp4")
+    assert wait_for(lambda: _active_event(store, j["id"]))
+    mgr.cancel(j["id"])
+    assert wait_for(finished(store, j["id"]))
+    (ev,) = store.list_events(j["id"])
+    assert ev["status"] == "interrupted" and ev["ended_by"] == "stopped"
+    assert ev["end_s"] == ev["last_seen_s"]
+    mgr.shutdown()
+
+
+def test_restart_recovery_interrupts_incidents_left_active(tmp_path):
+    cfg = make_config(tmp_path)
+    store = Store(cfg.db_path)
+    # a crashed process left job A running with an active incident, and job B completed
+    store.create_job("aaaaaaaaaaaaaaaa", "stream", "cam", "Camera 01", {}, {}, None)
+    store.update_job("aaaaaaaaaaaaaaaa", status="running")
+    active = {
+        "event_id": "aaaaaaaa-e0002",
+        "class_name": "fire",
+        "status": "active",
+        "start_s": 40.0,
+        "alert_s": 41.0,
+        "end_s": None,
+        "last_seen_s": 55.5,
+        "last_seen_frame": 111,
+        "hit_frames": 30,
+    }
+    cleared = {
+        **active,
+        "event_id": "aaaaaaaa-e0001",
+        "status": "resolved",
+        "start_s": 1.0,
+        "alert_s": 2.0,
+        "end_s": 9.0,
+        "ended_by": "gap",
+    }
+    store.upsert_event("aaaaaaaaaaaaaaaa", active, "aaaaaaaa-e0002_alert.jpg")
+    store.upsert_event("aaaaaaaaaaaaaaaa", cleared)
+    store.create_job("bbbbbbbbbbbbbbbb", "video", "x", "x.mp4", {}, {}, 10)
+    store.finish_job("bbbbbbbbbbbbbbbb", "completed")
+    store.close()
+
+    store2 = Store(cfg.db_path)
+    assert store2.recover_after_restart() == 1
+    evs = {e["event_id"]: e for e in store2.list_events("aaaaaaaaaaaaaaaa")}
+    ev = evs["aaaaaaaa-e0002"]
+    assert ev["status"] == "interrupted" and ev["ended_by"] == "server_restart"
+    assert ev["end_s"] == 55.5 and ev["end_frame"] == 111 and ev["interrupted_at"]
+    assert ev["keyframe"] == "aaaaaaaa-e0002_alert.jpg"  # nothing else lost
+    assert evs["aaaaaaaa-e0001"]["status"] == "resolved"  # a genuine clearance stays one
+    assert evs["aaaaaaaa-e0001"]["ended_by"] == "gap"
+    # idempotent: a second recovery changes nothing
+    assert store2.recover_after_restart() == 0
+    assert store2.list_events("aaaaaaaaaaaaaaaa")[1]["status"] == "interrupted"
+    store2.close()
+
+
+def test_every_positive_frame_recorded_with_incident_fields(tmp_path):
+    # fire in frames 3..8 plus a below-threshold box (0.28 < min_confidence 0.3) in frame 12
+    sched = fire_schedule(range(3, 9))
+    sched[12] = [("fire", 0.28)]
+    cfg, store, mgr = make_manager(tmp_path, FakeDetector(sched), FakeSource(n_frames=20))
+    job = mgr.submit_video("clip.mp4")
+    assert wait_for(finished(store, job["id"]))
+    rows = [
+        json.loads(x)
+        for x in (cfg.jobs_dir / job["id"] / "detections.jsonl").read_text().splitlines()
+    ]
+    assert [r["frame"] for r in rows] == [3, 4, 5, 6, 7, 8, 12]
+    (ev,) = store.list_events(job["id"])
+    for r in rows:
+        assert r["job_id"] == job["id"] and r["ts"].endswith("+00:00")
+        d = r["detections"][0]
+        assert set(d) >= {"class_name", "confidence", "bbox", "qualifying", "event_id"}
+    # frame 3 was still a candidate when written; from activation (frame 4) on it is known
+    assert rows[0]["detections"][0]["event_id"] is None
+    assert all(r["detections"][0]["event_id"] == ev["event_id"] for r in rows[1:6])
+    assert rows[6]["detections"][0] == {
+        **rows[6]["detections"][0],
+        "qualifying": False,
+        "event_id": None,
+    }
+    mgr.shutdown()
+
+
+def test_positive_frames_are_flushed_while_the_job_runs(tmp_path):
+    # 0.2 s per frame: a default 8 KB write buffer would hold ~75 lines (~15 s) before writing
+    det = FakeDetector(fire_schedule(range(0, 100)))
+    cfg, store, mgr = make_manager(tmp_path, det, FakeSource(n_frames=100, delay=0.2))
+    j = mgr.submit_video("clip.mp4")
+    path = cfg.jobs_dir / j["id"] / "detections.jsonl"
+    assert wait_for(lambda: path.is_file() and len(path.read_text().splitlines()) >= 3, timeout=3)
+    assert store.get_job(j["id"])["status"] == "running"
+    mgr.cancel(j["id"])
+    assert wait_for(finished(store, j["id"]))
+    mgr.shutdown()
+
+
+class FakeStream:
+    """A live camera: frames keyed (camera, i) so one shared FakeDetector can tell them apart."""
+
+    kind = "stream"
+
+    def __init__(self, cam, n, delay=0.01):
+        self.cam, self.n, self.delay = cam, n, delay
+        self.meta, self.expected_frames, self.stride, self.reconnects = {}, None, None, 0
+        self.warning, self.lost = None, False
+
+    def frames(self, stop=None):
+        from firewatch.app.sources import Frame
+
+        for i in range(self.n):
+            if stop is not None and stop.is_set():
+                return
+            time.sleep(self.delay)
+            yield Frame(i, i * 0.5, (self.cam, i))
+
+
+def test_two_cameras_have_independent_incidents_and_alerts(tmp_path):
+    sched = {("cam01", i): [("fire", 0.8)] for i in range(0, 20)}  # one fire incident
+    sched |= {("cam02", i): [("smoke", 0.7)] for i in range(5, 15)}  # smoke ...
+    sched |= {("cam02", i): [("fire", 0.9)] for i in range(30, 40)}  # ... and later fire
+    det = FakeDetector(sched)
+    streams = {
+        "rtsp://cam01/live": FakeStream("cam01", 60),
+        "rtsp://cam02/live": FakeStream("cam02", 60),
+    }
+    cfg = make_config(tmp_path, stream={"max_concurrent": 2})
+    store = Store(cfg.db_path)
+    factory = lambda url, max_s: streams[url]  # noqa: E731
+    mgr = JobManager(cfg, store, det, stream_source_factory=factory, annotate=False)
+    mgr.start(warm_model=False)
+    a = mgr.submit_stream("rtsp://cam01/live", 0, "Camera 01")
+    b = mgr.submit_stream("rtsp://cam02/live", 0, "Camera 02")
+    assert wait_for(lambda: all(finished(store, j["id"])() for j in (a, b)))
+    ev_a, ev_b = store.list_events(a["id"]), store.list_events(b["id"])
+    assert [(e["class_name"], e["status"]) for e in ev_a] == [("fire", "resolved")]
+    assert [(e["class_name"], e["status"]) for e in ev_b] == [
+        ("smoke", "resolved"),
+        ("fire", "resolved"),
+    ]
+    al_a, al_b = store.list_alerts(job_id=a["id"]), store.list_alerts(job_id=b["id"])
+    assert len(al_a) == 1 and len(al_b) == 2
+    assert {x["source_name"] for x in al_a} == {"Camera 01"}
+    assert {x["source_name"] for x in al_b} == {"Camera 02"}
+    ids = [e["event_id"] for e in ev_a + ev_b]
+    assert len(set(ids)) == 3  # no collisions between the two cameras
     mgr.shutdown()

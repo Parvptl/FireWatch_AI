@@ -11,6 +11,7 @@
   const ALERT_LIMIT = 1000;    // server maximum is 1000
   const ALERT_EVERY = 3;       // refresh the alert history every 3rd poll
   const DET_PAGE = 50;
+  const DET_KEEP = 500;        // positive-frame rows kept in the page; older ones via "Load older"
 
   const state = {
     token: loadToken(),
@@ -247,7 +248,8 @@
   async function loadDetail(id, force = false) {
     const d = state.detail;
     if (d.id !== id) {
-      Object.assign(d, { id, job: null, events: [], dets: [], detTotal: 0, detStatus: null, mediaKey: null, error: null, loading: false });
+      Object.assign(d, { id, job: null, events: [], dets: [], detTotal: 0, detStatus: null, mediaKey: null, error: null, loading: false,
+        newestFrame: null, eventsSig: null, detHasMore: false, keep: DET_KEEP });
       renderDetail();
     }
     if (d.loading) return;  // a request for this job is already in flight
@@ -258,9 +260,26 @@
       const [job, ev] = await Promise.all([api(`/api/jobs/${id}`), api(`/api/jobs/${id}/events`)]);
       if (d.id !== id) return;
       d.job = job; d.events = ev.events; d.error = null;
-      if (d.detStatus !== job.status || isActive(job)) {
-        const dets = await api(`/api/jobs/${id}/detections?offset=0&limit=${Math.max(DET_PAGE, d.dets.length)}`);
-        d.dets = dets.items; d.detTotal = dets.frames_with_detections; d.detStatus = job.status;
+      // Positive frames, newest first. While the job runs only frames newer than the newest one
+      // shown are fetched (since_frame). When an incident is confirmed or closes, the visible
+      // window is reloaded so frames recorded while it was a candidate show their incident.
+      const sig = ev.events.map((e) => `${e.event_id}:${e.status}`).join(",");
+      if (d.newestFrame === null || sig !== d.eventsSig) {
+        const r = await api(`/api/jobs/${id}/detections?order=desc&limit=${Math.min(d.keep || DET_KEEP, Math.max(DET_PAGE, d.dets.length))}`);
+        if (d.id !== id) return;
+        d.dets = r.items; d.detHasMore = r.has_more; d.detTotal = r.frames_with_detections;
+        d.newestFrame = r.items.length ? r.items[0].frame : -1;
+        d.eventsSig = sig; d.detStatus = job.status;
+      } else if (isActive(job) || d.detStatus !== job.status) {
+        const r = await api(`/api/jobs/${id}/detections?since_frame=${d.newestFrame}&limit=500`);
+        if (d.id !== id) return;
+        if (r.items.length) {
+          d.dets = r.items.slice().reverse().concat(d.dets);
+          d.newestFrame = r.items[r.items.length - 1].frame;
+          const keep = d.keep || DET_KEEP;
+          if (d.dets.length > keep) { d.dets = d.dets.slice(0, keep); d.detHasMore = true; }
+        }
+        d.detTotal = r.frames_with_detections; d.detStatus = job.status;
       }
     } catch (e) {
       if (d.id === id) d.error = e.status === 404 ? "This job does not exist (it may belong to another data directory)." : friendly(e);
@@ -273,8 +292,11 @@
     const btn = $("job-dets-more");
     btn.disabled = true;
     try {
-      const r = await api(`/api/jobs/${d.id}/detections?offset=${d.dets.length}&limit=${DET_PAGE}`);
-      d.dets = d.dets.concat(r.items); d.detTotal = r.frames_with_detections;
+      // page backwards by frame index (offsets would shift while new frames arrive)
+      const oldest = d.dets.length ? d.dets[d.dets.length - 1].frame : d.newestFrame + 1;
+      const r = await api(`/api/jobs/${d.id}/detections?order=desc&before_frame=${oldest}&limit=${DET_PAGE}`);
+      d.dets = d.dets.concat(r.items); d.detTotal = r.frames_with_detections; d.detHasMore = r.has_more;
+      d.keep = Math.max(d.keep || DET_KEEP, d.dets.length);  // do not trim rows the user asked for
       renderDets();
     } catch (e) { banner(`Cannot load detections: ${friendly(e)}`); }
     finally { btn.disabled = false; }
@@ -562,7 +584,7 @@
       const e = c.events;
       pairs.push(["Classes", c.model.class_names.join(", ")], ["Detection threshold", fmtConf(c.model.conf_threshold)],
         ["Event threshold", fmtConf(e.min_confidence)], ["Confirmation", `${e.activate_hits} detections within ${e.activate_window_s} s`],
-        ["Event ends after", `${e.resolve_gap_s} s without detection`], ["Alert cooldown", `${e.alert_cooldown_s} s per class`],
+        ["Event ends after", `${e.resolve_gap_s} s without detection`],
         ["Video sampling", c.video.sample_fps ? `${c.video.sample_fps} frames/s` : "every frame"],
         ["Stream sampling", c.stream.sample_fps ? `${c.stream.sample_fps} frames/s` : "every frame"]);
     }
@@ -788,7 +810,7 @@
       `<dt>Max confidence</dt><dd>${v.max_confidence ? fmtConf(v.max_confidence) : "\u2013"}</dd></dl></div>`).join("")}</div>`
       : `<p class="muted small">${isActive(j) ? "Per-class totals are reported when the analysis finishes." : "No per-class summary was recorded for this job."}</p>`;
     setHTML($("job-classes"), clsHtml);
-    const sum = [["Events", s.events], ["Alerts", s.alerts], ["Alerts suppressed (cooldown)", s.suppressed_alerts],
+    const sum = [["Events", s.events], ["Alerts", s.alerts], ["Alerts suppressed (cooldown, older jobs)", s.suppressed_alerts || undefined],
       ["Discarded candidates", s.discarded_candidates], ["Processing time", s.processing_s !== undefined ? fmtSpan(s.processing_s) : undefined],
       ["Analysis speed", s.analysed_frames_per_s ? `${s.analysed_frames_per_s} frames/s` : undefined], ["Frame stride", s.stride], ["Reconnects", s.reconnects]];
     setHTML($("job-summary"), dl(sum));
@@ -856,13 +878,19 @@
         `<div class="lane fire">${evs.filter((e) => e.class_name !== "smoke").map(seg).join("")}</div></div>` +
         `<div class="timeline-scale"><span>0:00</span><span>${fmtClock(total / 2)}</span><span>${fmtClock(total)}${j.kind === "stream" || !(j.meta && j.meta.duration_s) ? " analysed" : ""}</span></div>`);
     } else setHTML($("job-timeline"), "");
-    const statusLabel = { active: "Ongoing", resolved: "Resolved", discarded: "Discarded", candidate: "Candidate" };
+    const statusLabel = { active: "Ongoing", resolved: "Cleared", interrupted: "Interrupted", discarded: "Discarded", candidate: "Candidate" };
+    const endedBy = { gap: "cleared: no qualifying detection for the clearance period", end_of_input: "the recorded video ended",
+      stopped: "analysis was stopped while the incident was active", error: "analysis failed while the incident was active",
+      stream_lost: "the stream was lost while the incident was active", stream_ended: "stream monitoring ended while the incident was active",
+      server_restart: "the server stopped while the incident was active" };
     setHTML(document.querySelector("#job-events tbody"), evs.map((e) => {
       const end = e.end_s ?? e.last_seen_s;
       const img = (name, label) => name ? `<a href="${esc(fileUrl(j.id, name))}" target="_blank" rel="noopener" aria-label="Open ${label} frame"><img class="thumb" loading="lazy" alt="${label} frame" src="${esc(fileUrl(j.id, name))}"><span>${label}</span></a>` : "";
       const thumbs = [img(e.alert_keyframe || e.keyframe, "alert"), img(e.peak_keyframe, "peak")].filter(Boolean).join("");
       const seekBtn = hasVideo ? `<button type="button" class="icon-btn" data-seek="${e.start_s}" aria-label="Play from ${fmtClock(e.start_s)}">${icon("play")}</button>` : "";
-      return `<tr id="ev-${esc(e.event_id)}"><td>${detBadge(e.class_name)}</td><td><span class="pill ${esc(e.status)}">${esc(statusLabel[e.status] || e.status)}</span>` +
+      const label = e.status === "resolved" && e.ended_by === "end_of_input" ? "Video ended" : statusLabel[e.status] || e.status;
+      return `<tr id="ev-${esc(e.event_id)}"><td>${detBadge(e.class_name)}<div class="muted small mono">${esc(e.event_id)}</div></td>` +
+        `<td><span class="pill ${esc(e.status)}" title="${esc(endedBy[e.ended_by] || "")}">${esc(label)}</span>` +
         `${e.alert_suppressed ? `<div class="muted small">alert suppressed (cooldown)</div>` : ""}</td>` +
         `<td class="mono">${seekBtn}${fmtClock(e.start_s)}</td><td class="mono">${e.alert_s !== null && e.alert_s !== undefined ? fmtClock(e.alert_s) : "\u2013"}</td>` +
         `<td class="mono">${e.end_s !== null && e.end_s !== undefined ? fmtClock(e.end_s) : "ongoing"}</td><td>${end !== undefined ? fmtSpan(end - e.start_s) : "\u2013"}</td>` +
@@ -877,12 +905,25 @@
   function renderDets() {
     const d = state.detail;
     if (!d.id) return;
-    setHTML(document.querySelector("#job-dets tbody"), d.dets.map((it) => `<tr><td class="num">${esc(it.frame)}</td><td class="mono">${fmtClock(it.time_s)}</td><td>` +
-      it.detections.map((x) => `<span class="det ${clsKey(x.class_name)}" title="box ${x.bbox.map((v) => Math.round(v)).join(", ")}">${esc(x.class_name)} ${fmtConf(x.confidence)}</span>`).join(" ") + `</td></tr>`).join(""));
-    $("job-dets-count").textContent = d.detTotal ? `showing ${d.dets.length} of ${d.detTotal}` : "";
+    const shortId = (eid) => eid.slice(eid.lastIndexOf("-") + 1);
+    setHTML(document.querySelector("#job-dets tbody"), d.dets.map((it) => {
+      const chips = it.detections.map((x) => {
+        const low = x.qualifying === false;
+        const tip = `box ${x.bbox.map((v) => Math.round(v)).join(", ")}${low ? " \u00b7 below the event threshold" : ""}${x.event_id ? ` \u00b7 incident ${x.event_id}` : ""}`;
+        return `<span class="det ${clsKey(x.class_name)}${low ? " low" : ""}" title="${esc(tip)}">${esc(x.class_name)} ${fmtConf(x.confidence)}</span>`;
+      }).join(" ");
+      const incidents = [...new Set(it.detections.map((x) => x.event_id).filter(Boolean))];
+      const inc = incidents.length
+        ? incidents.map((e) => `<button type="button" class="link-btn mono" data-incident="${esc(e)}" title="Show incident ${esc(e)}">${esc(shortId(e))}</button>`).join(" ")
+        : `<span class="muted">\u2013</span>`;
+      const rec = it.ts ? `<span title="${esc(fmtDate(it.ts))}">${esc(new Date(it.ts).toLocaleTimeString())}</span>` : `<span class="muted">\u2013</span>`;
+      return `<tr><td class="num">${esc(it.frame)}</td><td class="mono">${fmtClock(it.time_s)}</td><td class="when">${rec}</td><td>${chips}</td><td>${inc}</td></tr>`;
+    }).join(""));
+    const live = d.job && isActive(d.job) ? `<span class="pill running">live</span> ` : "";
+    setHTML($("job-dets-count"), d.detTotal ? `${live}${esc(plural(d.detTotal, "positive frame"))} \u00b7 showing newest ${esc(d.dets.length)}` : live);
     $("job-dets-json").href = withToken(`/api/jobs/${d.id}/detections`);
-    show($("job-dets-more"), d.dets.length < d.detTotal);
-    if (!d.dets.length && d.job) setHTML(document.querySelector("#job-dets tbody"), `<tr><td colspan="3" class="muted">No analysed frame contains a detection${isActive(d.job) ? " yet" : ""}.</td></tr>`);
+    show($("job-dets-more"), !!d.detHasMore && d.dets.length < d.detTotal);
+    if (!d.dets.length && d.job) setHTML(document.querySelector("#job-dets tbody"), `<tr><td colspan="5" class="muted">No analysed frame contains a detection${isActive(d.job) ? " yet" : ""}.</td></tr>`);
   }
   function seek(t) {
     const v = $("player");
@@ -926,6 +967,12 @@
       const label = cancel.dataset.kind === "stream" ? "stream" : "job";
       if (label === "job" && !confirm("Cancel this analysis? Results obtained so far are kept.")) return;
       cancelJob(cancel.dataset.cancel, label);
+      return;
+    }
+    const incEl = ev.target.closest("[data-incident]");
+    if (incEl) {
+      const row = $(`ev-${incEl.dataset.incident}`);
+      if (row) { row.scrollIntoView({ block: "center", behavior: "smooth" }); row.style.outline = "1px solid var(--info)"; setTimeout(() => { row.style.outline = ""; }, 1600); }
       return;
     }
     const seekEl = ev.target.closest("[data-seek]");

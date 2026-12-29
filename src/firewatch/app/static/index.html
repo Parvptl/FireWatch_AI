@@ -292,12 +292,13 @@
             <dl class="kv" id="job-meta"></dl>
           </section>
           <section class="panel">
-            <header class="panel-head"><h2>Frames with detections</h2><span class="muted small" id="job-dets-count"></span></header>
+            <header class="panel-head"><h2>Frames with detections</h2><span class="muted small" id="job-dets-count" aria-live="polite"></span></header>
+            <p class="muted small">Every analysed frame with a fire/smoke box, newest first. Faded boxes are below the event threshold and do not count towards incidents.</p>
             <div class="table-wrap scroll-y"><table class="table compact" id="job-dets">
-              <thead><tr><th scope="col" class="num">Frame</th><th scope="col">Time</th><th scope="col">Detections</th></tr></thead>
+              <thead><tr><th scope="col" class="num">Frame</th><th scope="col">Time</th><th scope="col">Recorded</th><th scope="col">Detections</th><th scope="col">Incident</th></tr></thead>
               <tbody></tbody></table></div>
             <div class="form-actions"><a class="link small" id="job-dets-json" target="_blank" rel="noopener">Open full JSON</a>
-              <button type="button" class="btn ghost sm hidden" id="job-dets-more" data-action="more-dets">Load more</button></div>
+              <button type="button" class="btn ghost sm hidden" id="job-dets-more" data-action="more-dets">Load older</button></div>
           </section>
         </div>
       </section>

@@ -159,6 +159,7 @@ class StreamSource:
         self.warning: str | None = None
         self.expected_frames = None
         self.reconnects = 0
+        self.lost = False  # True when reconnecting failed after frames had been analysed
 
     def _open(self):
         cv2 = _cv2()
@@ -204,6 +205,7 @@ class StreamSource:
                             return
                         cap = self._open()
                     if cap is None:
+                        self.lost = True
                         self.warning = f"stream lost after {emitted} analysed frames"
                         if emitted == 0:
                             raise SourceError(f"stream {redact_url(self.url)} produced no frames")

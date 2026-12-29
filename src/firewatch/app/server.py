@@ -12,7 +12,9 @@ Endpoints (JSON unless noted; errors are ``{"error": {"code", "message"}}``):
     GET  /api/jobs/{id}                   job status, progress, summary, error
     POST /api/jobs/{id}/cancel            cancel a queued or running job
     GET  /api/jobs/{id}/events            aggregated fire/smoke events
-    GET  /api/jobs/{id}/detections?offset=&limit=   per-frame detections (frames with boxes)
+    GET  /api/jobs/{id}/detections?offset=&limit=[&order=desc][&since_frame=N][&before_frame=N]
+                                          per-frame detections (frames with boxes), each box with
+                                          its incident (event_id) and qualifying flag
     GET  /api/jobs/{id}/files/{name}      key-frame JPEGs and annotated.mp4
     GET  /api/alerts?limit=&job_id=       alert history
     GET  /  and /static/*                 dashboard
@@ -64,6 +66,40 @@ def _int_param(q: dict, name: str, default: int, lo: int, hi: int) -> int:
     if not lo <= v <= hi:
         raise ApiError(400, "invalid_input", f"'{name}' must be between {lo} and {hi}")
     return v
+
+
+def attach_incidents(items: list[dict], events: list[dict], min_conf: float, classes) -> None:
+    """Fill ``event_id`` and ``qualifying`` on every box of ``items`` where they are missing.
+
+    A box belongs to the event of its class whose frame range contains the frame: from
+    ``start_frame`` to ``end_frame`` (or ``last_seen_frame`` / open-ended while active). A class
+    has at most one open event at a time, so ranges of one class never overlap. This also links
+    the frames recorded while an incident was still a candidate, and files written before
+    detection records carried these fields.
+    """
+    by_class: dict[str, list[tuple[int, float, str]]] = {}
+    for e in events:
+        start = e.get("start_frame")
+        if start is None or e.get("status") == "discarded":
+            continue
+        end = e.get("end_frame")
+        if end is None:
+            end = float("inf") if e.get("status") == "active" else e.get("last_seen_frame")
+        if end is None:
+            continue
+        by_class.setdefault(e["class_name"], []).append((start, end, e["event_id"]))
+    for it in items:
+        frame = it.get("frame")
+        for d in it.get("detections", []):
+            if "qualifying" not in d:
+                d["qualifying"] = (
+                    d.get("confidence", 0) >= min_conf and d.get("class_name") in classes
+                )
+            if d.get("event_id") is None:
+                d["event_id"] = next(
+                    (eid for s, e, eid in by_class.get(d.get("class_name"), []) if s <= frame <= e),
+                    None,
+                )
 
 
 class App:
@@ -300,10 +336,15 @@ class Handler(BaseHTTPRequestHandler):
             app.job_or_404(job_id)
             return self._send_json(200, {"job_id": job_id, "events": app.store.list_events(job_id)})
         if len(rest) == 2 and rest[1] == "detections" and method == "GET":
-            app.job_or_404(job_id)
+            job = app.job_or_404(job_id)
             offset = _int_param(q, "offset", 0, 0, 10**9)
             limit = _int_param(q, "limit", 200, 1, 2000)
-            return self._send_json(200, self._detections(job_id, offset, limit))
+            order = q.get("order", ["asc"])[0]
+            if order not in ("asc", "desc"):
+                raise ApiError(400, "invalid_input", "'order' must be 'asc' or 'desc'")
+            since = _int_param(q, "since_frame", -1, -1, 10**12) if "since_frame" in q else None
+            before = _int_param(q, "before_frame", 0, 0, 10**12) if "before_frame" in q else None
+            return self._send_json(200, self._detections(job, offset, limit, order, since, before))
         if len(rest) == 3 and rest[1] == "files" and method == "GET":
             app.job_or_404(job_id)
             if not FILE_RE.fullmatch(rest[2]):
@@ -311,24 +352,60 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(app.cfg.jobs_dir / job_id / rest[2])
         raise ApiError(404, "not_found", "no such job route")
 
-    def _detections(self, job_id: str, offset: int, limit: int) -> dict:
+    def _detections(
+        self,
+        job: dict,
+        offset: int,
+        limit: int,
+        order: str = "asc",
+        since_frame: int | None = None,
+        before_frame: int | None = None,
+    ) -> dict:
+        """Positive frames of a job. Without the new parameters the response is as before
+        (file order, ``offset``/``limit``). ``order=desc`` returns newest first; ``since_frame``
+        / ``before_frame`` select frames after / before a frame index for incremental polling.
+        Every box gets ``event_id`` (incident) and ``qualifying``, derived for older files."""
+        job_id = job["id"]
         path = self.app.cfg.jobs_dir / job_id / "detections.jsonl"
-        items, total = [], 0
+        rows = []
         if path.is_file():
             with path.open(encoding="utf-8") as fh:
-                for i, line in enumerate(fh):
-                    total += 1
-                    if offset <= i < offset + limit:
-                        try:
-                            items.append(json.loads(line))
-                        except json.JSONDecodeError:  # line being written right now
-                            total -= 1
+                for line in fh:
+                    try:
+                        rows.append(json.loads(line))
+                    except json.JSONDecodeError:  # a line being written right now
+                        continue
+        total = len(rows)
+        latest = rows[-1]["frame"] if rows else None
+        sel = rows
+        if since_frame is not None:
+            sel = [r for r in sel if r["frame"] > since_frame]
+        if before_frame is not None:
+            sel = [r for r in sel if r["frame"] < before_frame]
+        if order == "desc":
+            sel = sel[::-1]
+        page = sel[offset : offset + limit]
+        min_conf = ((job.get("params") or {}).get("events") or {}).get(
+            "min_confidence", self.app.cfg.events.min_confidence
+        )
+        attach_incidents(
+            page, self.app.store.list_events(job_id), min_conf, self.app.cfg.model.class_names
+        )
+        for r in page:
+            r.setdefault("job_id", job_id)
         return {
             "job_id": job_id,
+            "source_name": job["source_name"],
+            "kind": job["kind"],
             "offset": offset,
             "limit": limit,
+            "order": order,
+            "since_frame": since_frame,
+            "before_frame": before_frame,
             "frames_with_detections": total,
-            "items": items,
+            "latest_frame": latest,
+            "has_more": offset + limit < len(sel),
+            "items": page,
         }
 
     def _upload(self, q: dict) -> None:

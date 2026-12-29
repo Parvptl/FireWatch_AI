@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -241,3 +242,108 @@ def test_job_files_support_byte_ranges(running):
     assert st == 416 and h["Content-Range"] == "bytes */1024"
     st, _, body = get("bytes=0-1, 5-6")  # multi-range: whole file
     assert st == 200 and body == data
+
+
+def test_detections_newest_first_and_incremental(running):
+    # fire in frames 2..7 (activate_hits=2 in the test config: candidate at 2, confirmed at 3)
+    server, app, cfg = running()
+    c = Client(server)
+    _, job = c.req("POST", "/api/jobs", {"video": "clip.mp4"})
+    assert wait_for(lambda: c.req("GET", f"/api/jobs/{job['id']}")[1]["status"] == "completed")
+    base = f"/api/jobs/{job['id']}/detections"
+
+    st, all_ = c.req("GET", base)  # unchanged default: file order, offset/limit
+    assert st == 200 and [i["frame"] for i in all_["items"]] == [2, 3, 4, 5, 6, 7]
+    assert all_["frames_with_detections"] == 6 and all_["latest_frame"] == 7
+    (ev,) = c.req("GET", f"/api/jobs/{job['id']}/events")[1]["events"]
+    for it in all_["items"]:  # every frame, including the candidate frame 2, is linked
+        assert it["job_id"] == job["id"]
+        assert it["detections"][0]["event_id"] == ev["event_id"]
+        assert it["detections"][0]["qualifying"] is True
+
+    _, newest = c.req("GET", base + "?order=desc&limit=2")
+    assert [i["frame"] for i in newest["items"]] == [7, 6] and newest["has_more"] is True
+    _, older = c.req("GET", base + "?order=desc&before_frame=6&limit=2")
+    assert [i["frame"] for i in older["items"]] == [5, 4]
+    _, new = c.req("GET", base + "?since_frame=5")
+    assert [i["frame"] for i in new["items"]] == [6, 7] and new["has_more"] is False
+    _, none = c.req("GET", base + "?since_frame=7")
+    assert none["items"] == [] and none["frames_with_detections"] == 6
+    st, err = c.req("GET", base + "?order=sideways")
+    assert st == 400 and err["error"]["code"] == "invalid_input"
+
+
+def test_detections_poll_sees_new_frames_while_running(running):
+    server, _, _ = running(
+        detector=FakeDetector(fire_schedule(range(0, 60))),
+        source_factory=lambda p: FakeSource(n_frames=60, delay=0.1),
+    )
+    c = Client(server)
+    _, job = c.req("POST", "/api/jobs", {"video": "clip.mp4"})
+    base = f"/api/jobs/{job['id']}/detections"
+    seen, polls, last = [], 0, -1
+    while polls < 200 and len(seen) < 12:
+        _, r = c.req("GET", f"{base}?since_frame={last}&limit=500")
+        if r["items"]:
+            seen += [i["frame"] for i in r["items"]]
+            last = seen[-1]
+        polls += 1
+        time.sleep(0.05)
+    assert c.req("GET", f"/api/jobs/{job['id']}")[1]["status"] == "running"  # still live
+    assert seen == list(range(len(seen))) and len(seen) >= 12  # no gaps, no duplicates
+    c.req("POST", f"/api/jobs/{job['id']}/cancel")
+
+
+def test_legacy_detection_lines_get_incident_and_qualifying():
+    from firewatch.app.server import attach_incidents
+
+    events = [
+        {
+            "event_id": "j-e0001",
+            "class_name": "fire",
+            "status": "resolved",
+            "start_frame": 10,
+            "end_frame": 20,
+        },
+        {
+            "event_id": "j-e0002",
+            "class_name": "fire",
+            "status": "active",
+            "start_frame": 40,
+            "end_frame": None,
+        },
+        {
+            "event_id": "j-e0003",
+            "class_name": "smoke",
+            "status": "interrupted",
+            "start_frame": 10,
+            "end_frame": None,
+            "last_seen_frame": 15,
+        },
+    ]
+
+    def old(f, cls, conf):  # a line in the pre-change file format
+        box = {"class_name": cls, "confidence": conf, "bbox": [0, 0, 1, 1]}
+        return {"frame": f, "time_s": f / 2, "detections": [box]}
+
+    items = [
+        old(5, "fire", 0.9),
+        old(12, "fire", 0.3),
+        old(30, "fire", 0.9),
+        old(99, "fire", 0.5),
+        old(14, "smoke", 0.8),
+        old(16, "smoke", 0.8),
+    ]
+    attach_incidents(items, events, 0.35, ["smoke", "fire"])
+    got = [
+        (i["frame"], i["detections"][0]["event_id"], i["detections"][0]["qualifying"])
+        for i in items
+    ]
+    assert got == [
+        (5, None, True),
+        (12, "j-e0001", False),
+        (30, None, True),
+        (99, "j-e0002", True),
+        (14, "j-e0003", True),
+        (16, None, True),
+    ]
