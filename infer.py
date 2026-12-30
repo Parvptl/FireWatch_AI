@@ -28,9 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 os.environ.setdefault("YOLO_OFFLINE", "1")
 os.environ.setdefault("YOLO_AUTOINSTALL", "false")
 os.environ.setdefault("YOLO_VERBOSE", "false")
-os.environ.setdefault(
-    "YOLO_CONFIG_DIR", str(Path(tempfile.gettempdir()) / "firewatch_yolo_cfg")
-)
+os.environ.setdefault("YOLO_CONFIG_DIR", str(Path(tempfile.gettempdir()) / "firewatch_yolo_cfg"))
 
 
 def main(argv: list[str] | None = None) -> int:
