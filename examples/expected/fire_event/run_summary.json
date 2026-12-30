@@ -1,0 +1,128 @@
+{
+  "status": "completed",
+  "started_at": "2026-11-15T09:58:42+00:00",
+  "finished_at": "2026-11-15T09:58:58+00:00",
+  "command": [
+    "infer.py",
+    "--source",
+    "examples/clips/fire_event.mp4",
+    "--config",
+    "config.yaml",
+    "--output-dir",
+    "examples/expected/fire_event",
+    "--device",
+    "cuda:0",
+    "--no-display"
+  ],
+  "source": "examples/clips/fire_event.mp4",
+  "output_dir": "~/projects/FireWatch-AI/examples/expected/fire_event",
+  "device_requested": "cuda:0",
+  "device_used": "cuda:0",
+  "frames_read": 381,
+  "frames_processed": 26,
+  "frames_skipped": 355,
+  "decode_failures": 0,
+  "alarms_raised": 1,
+  "alarms_by_label": {
+    "fire": 1
+  },
+  "total_runtime_s": 15.458,
+  "model_load_s": 0.412,
+  "processing_s": 5.261,
+  "processed_frames_per_s": 4.942,
+  "videos": [
+    {
+      "source": "examples/clips/fire_event.mp4",
+      "source_id": "fire_event",
+      "kind": "file",
+      "status": "completed",
+      "frames_read": 381,
+      "frames_processed": 26,
+      "frames_skipped": 355,
+      "decode_failures": 0,
+      "alarms_raised": 1,
+      "alarms_by_label": {
+        "fire": 1
+      },
+      "events_confirmed": 1,
+      "runtime_s": 5.259,
+      "errors": [],
+      "warnings": [],
+      "last_timestamp_s": 12.5125,
+      "video": {
+        "fps": 29.97,
+        "frame_count_reported": 381,
+        "width": 480,
+        "height": 272,
+        "duration_s": 12.713,
+        "time_base": "frame_index/fps",
+        "stride": 15,
+        "effective_sample_fps": 1.998
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [],
+  "config": {
+    "path": "~/projects/FireWatch-AI/config.yaml",
+    "sha256": "3a7c9e115408ccf249bd6f4f12ba2ed6f564a09d09bf9b5b6b4dba8629dce88d",
+    "settings": {
+      "model": {
+        "weights": "weights/firewatch_final.pt",
+        "imgsz": 960,
+        "class_names": [
+          "smoke",
+          "fire"
+        ],
+        "conf_threshold": 0.25,
+        "iou_threshold": 0.7,
+        "max_det": 100,
+        "cpu_threads": 0
+      },
+      "sampling": {
+        "sample_fps": 2.0
+      },
+      "temporal": {
+        "min_confidence": 0.35,
+        "activate_hits": 3,
+        "activate_window_s": 4.0,
+        "resolve_gap_s": 10.0
+      },
+      "alarm": {
+        "cooldown_s": 30.0,
+        "labels": {
+          "smoke": "smoke",
+          "fire": "fire"
+        }
+      },
+      "stream": {
+        "max_duration_s": 0,
+        "reconnect_attempts": 5,
+        "reconnect_delay_s": 2.0
+      }
+    }
+  },
+  "model": {
+    "weights": "~/projects/FireWatch-AI/weights/firewatch_final.pt",
+    "sha256": "c8e1aac0c91c050eb078cbed884f4580ebc6c71f6377de2cd56beb6e1a723caa",
+    "imgsz": 960,
+    "device": "0",
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.7,
+    "class_names": [
+      "smoke",
+      "fire"
+    ]
+  },
+  "versions": {
+    "python": "3.10.22",
+    "platform": "Linux-4.18.0-425.13.1.el8_7.x86_64-x86_64-with-glibc2.28",
+    "torch": "2.5.1+cu121",
+    "ultralytics": "8.4.176",
+    "cv2": "5.0.0",
+    "numpy": "2.2.6",
+    "cuda_available": true,
+    "torch_cuda": "12.1",
+    "gpu": "NVIDIA A30"
+  }
+}

@@ -1,0 +1,424 @@
+% FireWatch-AI course project report (IEEE conference format).
+% Build:  cd report && pdflatex REPORT.tex && pdflatex REPORT.tex   (produces REPORT.pdf)
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\newcommand{\ul}{\textunderscore}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\begin{document}
+
+\title{FireWatch-AI: Causal Fire and Smoke Alarms from Video with a Stage-Trained YOLO26n Detector}
+
+\author{
+\IEEEauthorblockN{Parv Patel}
+\and
+\IEEEauthorblockN{Mayank Tewatia}
+\and
+\IEEEauthorblockN{Kokane Pratik}
+\and
+\IEEEauthorblockN{\normalsize Course project: fire/smoke detection}
+
+}
+
+\maketitle
+
+\begin{abstract}
+We present FireWatch-AI, a system that raises \emph{fire} and \emph{smoke} alarms from video. A
+single-stage detector (YOLO26n, 2.5\,M parameters) finds fire and smoke boxes in frames sampled
+at 2 frames/s and 960\,px input. A causal per-class rule turns per-frame detections into alarms:
+three frames with a box of confidence $\geq 0.35$ within 4\,s. The detector was trained in four
+stages, starting from COCO weights: D-Fire, fire-free traffic frames, FASDD, and further traffic
+negatives. Because public fire datasets share cameras between their splits and even contain frames
+of public test videos, we selected the final model on independent video at the alarm level. The
+final model detected 6 of 7 independent night-time test burns (D-Fire model: 2--3 of 7), raised no
+alarm on 10 fire-like moving objects (D-Fire model: 3--4) and none on a 3-minute night-street CCTV
+clip (D-Fire model: 2--3). Its main weakness is industrial steam, which it reports as smoke. On
+D-Fire's held-out test split, the stage 1 model reaches mAP50-95 0.458. Inference runs fully
+offline on GPU or CPU.
+\end{abstract}
+
+\begin{IEEEkeywords}
+fire detection, smoke detection, YOLO, video surveillance, temporal alarm logic, dataset leakage
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+Early visual warning of fire and smoke in camera feeds can complement point smoke detectors,
+especially in open or large spaces. The task here is to process a video sequentially and raise
+an alarm for \texttt{fire} or \texttt{smoke} as soon as the evidence is sufficient, using only the
+current and past frames. Two things make this hard in practice: fire-like objects (vehicle lights,
+reflections, sunsets, steam) cause false alarms, and detection scores on public datasets overstate
+performance on new cameras because their train and test splits share scenes.
+
+Our contributions are: (i) a causal, per-video alarm pipeline around a small detector that runs in
+real time on a CPU; (ii) a four-stage training lineage that adds hard negatives from traffic
+cameras; (iii) a leakage audit of the public datasets, which showed that several public test
+videos appear in public training data; and (iv) model selection on independent video at the
+alarm level rather than on image-level mAP.
+
+\begin{table*}[t]
+\centering
+\caption{Training and validation data}
+\label{tab:data}
+\footnotesize
+\begin{tabular}{@{}P{2.6cm} P{4.2cm} P{4.6cm} P{3.6cm} l@{}}
+\toprule
+Dataset & Content & Use in training & Split & Licence \\
+\midrule
+D-Fire \cite{dfire} & 21,527 CCTV, web and public-dataset images & Stage 1 train/val/test & Published split: train 14,122, val 3,099, test 4,306 & CC0-1.0 \\
+AAU RainSnow \cite{aau} & Traffic-intersection frames in rain, snow and at night & Stage 2: 1,086 human-reviewed fire-free frames as negatives & 2 intersections held out & CC BY 4.0 \\
+FASDD \cite{fasdd} & $\sim$120k flame/smoke images (CV, UAV, remote sensing) & Stage 3: all published splits merged, 122,450 unique images (51,978 background) & Merged (see Sec.~\ref{sec:leak}) & Open access \\
+SentinelEdge \cite{sentineledge} & Traffic-CCTV vehicle images, no fire & Stage 4: 13,974 negatives & 6,275 images from separate cameras held out & CC BY 4.0 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Training stages of the final model}
+\label{tab:train}
+\footnotesize
+\begin{tabular}{@{}l P{1.9cm} P{4.2cm} P{2.0cm} P{2.3cm} P{1.6cm} l@{}}
+\toprule
+Stage & Start & Data & Epochs & LR (lr0 $\rightarrow$ lrf) & Selection & GPU, time \\
+\midrule
+1 D-Fire & COCO \texttt{yolo26n.pt} & D-Fire train & $\leq$100, patience 20 (ran 75--84) & 0.01 $\rightarrow$ 0.01, warm-up 3 & best val mAP50-95 & L40, 1.4--1.6\,h \\
+2 +AAU & stage 1 (seed 42) & D-Fire train + 1,086 AAU negatives & 28 & 0.001 $\rightarrow$ 0.1, warm-up 1 & last & L40, 0.5\,h \\
+3 FASDD & stage 2 & FASDD CV + UAV + RS (122,450 images) & 100 & 0.01 $\rightarrow$ 0.01, warm-up 3 & last & L40, 15.5\,h \\
+4 +SentinelEdge & stage 3 & Stage 3 data + 13,974 traffic negatives ($\leq$50\,\% background) & 10 & 0.0002 $\rightarrow$ 0.1 & last & L40, 2.5\,h \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+%=====================================================================
+\section{Method}
+
+\subsection{Pipeline}
+Frames are read in order. Every $\lfloor f_{\text{video}}/2 \rceil$-th frame is processed
+(2 frames/s); the others are only grabbed, not decoded. Each processed frame goes through the
+detector, and every box with confidence $\geq 0.25$ is written to \texttt{predictions.jsonl}
+(an empty list when nothing is detected). The boxes then update a per-class event state machine,
+which writes an alarm record to \texttt{alarms.jsonl} and flushes it as soon as the alarm is
+raised. A run summary with frame counts, runtime, device and errors is always written, also when
+the run fails.
+
+\textbf{Causality.} Each decision uses only the current and earlier frames, so the code never
+looks ahead. A unit test checks this: cutting a video right after the decision frame does not
+change the alarm. The timestamp of a frame is $t = \text{frame\_index}/\text{fps}$. The
+\texttt{decision\_timestamp\_s} of an alarm is the time of the frame that completed the rule, i.e.\
+the latest frame used. The estimated onset (the first hit of the event) is recorded separately
+as \texttt{estimated\_onset\_s}.
+
+\textbf{State reset.} The event state is created fresh for every video. When the source is a
+directory, each file is processed independently, and a test checks that hits do not carry over.
+
+\textbf{Robustness.} A missing CUDA device falls back to the CPU with a warning in the run
+summary. Corrupt or truncated videos and unreadable frames are counted and reported rather than
+being fatal. The model library runs in offline mode and never downloads anything.
+
+\subsection{Detector and pretrained model}
+We use YOLO26n from Ultralytics 8.4.176 \cite{ultralytics}: 2,534,372 parameters, an NMS-free
+head and two classes (0~=~smoke, 1~=~fire). Training starts from the official COCO-pretrained
+\texttt{yolo26n.pt}. No other pretrained or auxiliary model (pose, tracking) is used; the
+submission contains a single weights file. Input size is 960\,px (letterboxed long side): on
+D-Fire, 960\,px beat 640\,px on fire mAP50-95 by $+0.011$ and $+0.013$ for two paired seeds,
+because fire boxes are small (median 0.5\,\% of the image). A larger model, YOLO26s, gained only
+$+0.003$ fire mAP50-95 on validation, below our pre-agreed threshold of $+0.010$, at twice the
+latency, so we kept YOLO26n.
+
+\subsection{Alarm rule}
+A processed frame is a \emph{hit} for a class if it contains a box of that class with confidence
+$\geq 0.35$. An event is confirmed, and its alarm raised once, when 3 hits fall within 4\,s
+(including the current frame). Table~\ref{tab:alarm} lists the settings, which are fixed in
+\texttt{config.yaml} for the evaluation. We also tested a spatial-consistency variant (three hits
+on the \emph{same} object) under a pre-registered protocol. It did not remove the false alarms
+caused by static lights, so we rejected it (Section~\ref{sec:failures}).
+
+\begin{table}[t]
+\centering
+\caption{Alarm settings (fixed in \texttt{config.yaml})}
+\label{tab:alarm}
+\footnotesize
+\begin{tabular}{@{}l l P{4.3cm}@{}}
+\toprule
+Setting & Value & Reason \\
+\midrule
+Sampling & 2 fps & Fire and smoke develop over seconds; 66$\times$ real time on an L40 GPU, about 9$\times$ on 32 CPU cores \\
+Hit confidence & 0.35 & Just above the F1-optimal confidence on validation (0.35--0.38) \\
+Hits / window & 3 / 4\,s & Rejects single-frame flicker (lights, reflections); about 1\,s decision delay \\
+Event end & 10\,s & Joins intermittent detections of one fire into one event \\
+Cooldown & 30\,s & At most one alarm per label per 30\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Data}
+
+\subsection{Training and validation sources}
+Table~\ref{tab:data} lists the training sources and their splits. Pre-processing never modifies
+the source data. It builds a sanitised \emph{view} of links and corrected label files:
+out-of-image boxes are clipped, zero-size boxes are dropped and line endings are normalised, and
+every change is listed in a manifest.
+
+\subsection{Independent test sets}
+None of the following was used for training. \textbf{FIRESENSE} \cite{firesense}: 11 fire, 13 smoke
+and 24 fire-free videos. \textbf{KMU} \cite{kmu}: 22 flame videos (17 CCTV test burns at
+10--30\,m, day and night), 4 wildfire-smoke videos, 2 humidifier-vapour videos and 10 videos of
+fire- or smoke-like moving objects. \textbf{RISE} \cite{rise}: 12,409 three-second clips from 19
+industrial cameras (7,387 fire-free, 5,022 steam/emission). \textbf{Course CCTV video}: 179\,s of
+a street at night provided by the instructor, assumed fire-free. \textbf{SentinelEdge hold-out}:
+6,275 daytime traffic-CCTV images from held-out cameras.
+
+\subsection{Data quality and leakage}
+\label{sec:leak}
+\begin{itemize}
+\item \textbf{D-Fire splits are not source-disjoint.} By perceptual hash (dHash $\leq 4$), 91\,\%
+of the fixed-CCTV validation images have a near-duplicate in train. D-Fire val/test scores are
+therefore optimistic and do not predict performance on new cameras.
+\item \textbf{FASDD contains 5,748 exact D-Fire images}, including 850 from val and 1,097 from
+test. After stage 3, the D-Fire val curve is only a training monitor, and D-Fire test is no longer
+usable. Every model choice after stage 2 uses the independent videos.
+\item \textbf{FASDD contains frames of public evaluation videos}: frames from 23 of the 24
+positive FIRESENSE videos (none of the negatives) and from 17 of 38 KMU videos. The instructor's
+video has no real match. For FASDD-based models, recall is reported only on videos with no match.
+\item \textbf{Annotation style differs} between datasets (one box per fire versus one box per
+flame), which lowers box-level mAP across datasets even when the alarm is correct.
+\end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{curves_dfire_seed43_960.png}
+\caption{Stage 1 (D-Fire, seed 43): training vs.\ validation losses and validation metrics per
+epoch. Dashed line: selected epoch.}
+\label{fig:stage1}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}
+\centering
+\includegraphics[width=\linewidth]{curves_lineage.png}
+\caption{Training lineage of the final model: training vs.\ validation per stage on one
+cumulative epoch axis (validation on D-Fire val throughout).}
+\label{fig:lineage}
+\end{minipage}
+\end{figure*}
+
+%=====================================================================
+\section{Training}
+All stages use Ultralytics 8.4.176 with batch 32, input 960\,px, mixed precision, deterministic
+mode, the MuSGD optimiser and standard augmentation (mosaic 1.0, HSV 0.015/0.7/0.4, scale 0.5,
+translate 0.1, horizontal flip 0.5). Training ran on a SLURM cluster with NVIDIA L40 and A30 GPUs.
+Each run records its git state, configuration, environment and weight hashes.
+Table~\ref{tab:train} gives the per-stage settings.
+
+\subsection{Training and validation curves}
+Fig.~\ref{fig:stage1} shows stage 1. The train losses keep falling. The validation box and
+classification losses flatten after about epoch 45, and validation mAP50-95 peaks at epoch 55
+(0.473). Early stopping ended the run at epoch 75. The validation L1 loss stays above the training
+L1 loss throughout, a moderate generalisation gap in box regression.
+
+Fig.~\ref{fig:lineage} joins the four stages of the final model on one epoch axis, with D-Fire val
+throughout. At stage 3, the validation classification loss jumps from 1.0 to 2.7 and mAP50 drops
+from 0.78 to 0.65, because FASDD labels fire and smoke differently from D-Fire. During stage 3,
+validation mAP recovers to 0.71 while the training loss keeps falling. Stage 4 changes the D-Fire
+validation metrics by less than 0.001, as expected: it only adds fire-free traffic images.
+
+%=====================================================================
+\section{Validation Results}
+
+\subsection{D-Fire, image level (stage 1 model)}
+Validation chose the input size and checkpoint; the test split was evaluated once, after every
+decision was made (Table~\ref{tab:dfire}).
+
+\begin{table}[H]
+\centering
+\caption{Stage 1 model on D-Fire}
+\label{tab:dfire}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+Split & P & R & mAP50 & mAP50-95 & Smoke & Fire \\
+\midrule
+Val (3,099) & 0.779 & 0.737 & 0.798 & 0.473 & 0.531 & 0.415 \\
+Test (4,306) & 0.788 & 0.731 & 0.793 & \textbf{0.458} & 0.523 & 0.393 \\
+\bottomrule
+\end{tabular}\\[2pt]
+\raggedright\scriptsize Smoke/Fire: per-class mAP50-95.
+\end{table}
+
+\subsection{Independent video, alarm level}
+A positive video counts as detected if it raises an alarm of the matching class, using the full
+\texttt{config.yaml} operating point. All models were run on the same videos
+(Table~\ref{tab:video}). The final model gave the best result on every independent test except
+RISE, where it raises smoke alarms on 55\,\% of the fire-free 3-second industrial clips
+(D-Fire seed 42: 29\,\%). Because each clip counts as a fresh video there, the per-hour rates are
+higher than on a continuous stream.
+
+\begin{table*}[t]
+\centering
+\caption{Alarm-level results on independent video (columns: candidate models)}
+\label{tab:video}
+\footnotesize
+\begin{tabular}{@{}P{8.2cm} c c c c@{}}
+\toprule
+Test set & D-Fire s42 & D-Fire s43 & FASDD & \textbf{FASDD + SE (final)} \\
+\midrule
+KMU flame, night test burns not in any training set (7)$^\dagger$ & 3/7 & 2/7 & 6/7 & \textbf{6/7} \\
+KMU wildfire smoke, not in any training set (2)$^\dagger$ & 2/2 & 2/2 & 2/2 & 2/2 \\
+KMU fire-/smoke-like moving objects (10), alarms$^\dagger$ & 3 & 4 & 0 & \textbf{0} \\
+FIRESENSE fire videos (11) & 10/11 & 10/11 & \emph{11/11}$^\ddagger$ & \emph{11/11}$^\ddagger$ \\
+FIRESENSE smoke videos (13) & 13/13 & 12/13 & \emph{13/13}$^\ddagger$ & \emph{13/13}$^\ddagger$ \\
+FIRESENSE fire-free videos (24, 0.24\,h), alarms & 6 & 5 & 1 & \textbf{1} \\
+Instructor's night-street CCTV (179\,s), alarms & 3 fire & 2 fire & 1 fire & \textbf{0} \\
+RISE fire-free industrial clips (7,387 $\times$ 3\,s), alarms/h & \textbf{347} & 470 & 637 & 666 \\
+RISE steam/emission clips (5,022), alarms/h$^\S$ & 227 & 277 & 384 & 399 \\
+\bottomrule
+\end{tabular}\\[2pt]
+\raggedright\scriptsize $^\dagger$ Labels taken from the archive folders (provisional).
+$^\ddagger$ Not valid: FASDD contains frames of these videos; shown for completeness only.
+$^\S$ Not a fire-smoke ground truth; a higher rate means more sensitivity to steam.
+\end{table*}
+
+\subsection{False positives on held-out traffic cameras}
+Table~\ref{tab:fp} reports the share of the 6,275 SentinelEdge hold-out images with at least one
+box of confidence $\geq 0.35$. The stage 4 result is partly in-domain: its training negatives come
+from the same camera networks, though not the same cameras. Flagged images were not all reviewed
+by hand, so a few may contain real fire; the rates are therefore upper bounds.
+
+\begin{table}[H]
+\centering
+\caption{Images with a false positive (SentinelEdge hold-out)}
+\label{tab:fp}
+\footnotesize
+\begin{tabular}{@{}l r r@{}}
+\toprule
+Model & Images & 95\,\% CI \\
+\midrule
+D-Fire stage 1 (seed 42) & 1,121 (17.9\,\%) & 7.7--30.9\,\% \\
+D-Fire + AAU (stage 2) & 704 (11.2\,\%) & 5.0--19.6\,\% \\
+FASDD (stage 3) & 47 (0.75\,\%) & 0.32--1.22\,\% \\
+\textbf{FASDD + SE (stage 4)} & \textbf{17 (0.27\,\%)} & 0.03--0.56\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[!t]
+\centering
+\caption{Contribution of each member in each phase}
+\label{tab:contrib}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}P{1.9cm} P{5.1cm} P{5.1cm} P{5.1cm}@{}}
+\toprule
+Phase & Parv Patel & Mayank Tewatia & Kokane Pratik \\
+\midrule
+Data & Hard-negative data strategy: traffic-CCTV negatives against vehicle-light false alarms; FASDD to widen fire/smoke appearance & D-Fire validation and the sanitised dataset views; perceptual-hash duplicate cleaning and the leakage audit against D-Fire splits and public test videos & Review of the AAU negative frames; the camera-grouped SentinelEdge hold-out split \\
+\addlinespace
+Training & SLURM job scripts and cluster environment; stage 1 runs (seeds, 640 vs.\ 960\,px comparison); run metadata for reproducibility & Stage 3 FASDD training: data merge, schedule and monitoring & Stage 2 and stage 4 hard-negative fine-tuning: learning-rate and epoch choices, background ratio \\
+\addlinespace
+Evaluation & Image-level evaluation on D-Fire (val and the single test run); training/validation curve plots & False-positive analysis on the SentinelEdge hold-out; failure-case analysis & Alarm-level evaluation on independent video (FIRESENSE, KMU, RISE, course CCTV clip) \\
+\addlinespace
+Inference and alarms & Sequential inference pipeline in \texttt{infer.py}: frame sampling, output files, run summary & Alarm rule and its settings (confidence, hits/window, cooldown); the pre-registered spatial-consistency variant & Robustness (CPU fallback, per-video state reset, corrupt-video handling); verification clips and expected outputs \\
+\addlinespace
+Application and report & Video-analysis API and dashboard; README & Report: data and results sections & Report: method and failure-case sections; README verification example \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Final model}
+The submitted model is stage 4: COCO \texttt{yolo26n.pt} $\rightarrow$ D-Fire (seed 42, best
+epoch 64) $\rightarrow$ +AAU negatives (28 epochs) $\rightarrow$ FASDD (100 epochs) $\rightarrow$
++SentinelEdge negatives (10 epochs, last checkpoint). The operating point in Table~\ref{tab:alarm}
+was the same for every video test above, so no threshold was tuned on test videos. Its D-Fire
+validation score at the last epoch (mAP50 0.712, mAP50-95 0.411) is lower than stage 1, but it is
+only a training monitor here, since FASDD contains D-Fire validation images and labels differently.
+We chose this model over the stage 1 model with the better D-Fire test score because D-Fire's
+splits share cameras, so that score says little about new cameras. On independent video, the
+final model missed fewer fires and raised fewer false alarms in CCTV-like scenes.
+
+%=====================================================================
+\section{Failure Cases}
+\label{sec:failures}
+\begin{enumerate}
+\item \textbf{Steam, haze and industrial emissions $\rightarrow$ smoke.} The final model's main
+failure: smoke alarms on 55\,\% of fire-free RISE clips (D-Fire model: 29\,\%) and on a KMU
+humidifier-vapour video. White steam looks like smoke in single frames, and FASDD made the model
+more sensitive to smoke overall. Possible fixes are steam negatives or a temporal cue such as
+smoke rising and spreading.
+\item \textbf{Vehicle lights and wet-road reflections at night $\rightarrow$ fire.} The dominant
+failure of the D-Fire model on CCTV (3 alarms on the instructor's video: a scooter taillight and
+its reflection, a bright patch and brake lights). These lights are static and persistent, so
+neither the 3-in-4\,s rule nor the spatial-consistency rule removed them. Training on FASDD and
+traffic negatives did (0 alarms). One FIRESENSE fire-free video still raises a fire alarm at 70\,s.
+\item \textbf{Small, distant or dim fires are detected late or missed.} The final model misses one
+KMU night burn (heptane at 10\,m), and two others alarm only after about 50\,s. On D-Fire val,
+85\,\% of the stage 1 model's missed fires had a correct box below the confidence threshold; small
+fires ($<$32\,px at 960) have AP75 0.15. Thin, transparent early smoke is missed for the same reason.
+\item \textbf{Annotation inconsistency.} Many ``false positives'' on D-Fire val are real but
+unlabelled flames or smoke, which caps box-level mAP.
+\item \textbf{Small test sets and seed variance.} Two seeds of the same recipe differed by up to
+70\,\% in false alarms per hour on RISE. The final model is a single seed, and its independent
+recall rests on 9 KMU videos. The comparisons are indicative, not statistically settled.
+\item \textbf{Untested conditions:} real RTSP cameras, thermal/IR footage and heavy compression
+artefacts.
+\end{enumerate}
+
+%=====================================================================
+\section{Reproducibility}
+The package runs with Python 3.10 and the exact package versions in \texttt{requirements.txt}
+(PyTorch 2.5.1 with CUDA 12.1 wheels, Ultralytics 8.4.176), on Linux x86\_64 with an NVIDIA GPU or
+on the CPU. All weights are included, and inference needs no internet access. The evaluation
+command is
+{\scriptsize
+\begin{verbatim}
+python infer.py --source INPUT.mp4 \
+  --config config.yaml --output-dir results \
+  --device cuda:0 --no-display
+\end{verbatim}
+}
+The README documents installation, device values and a verification example with fire, smoke and
+normal clips and their expected outputs.
+
+%=====================================================================
+\section{Individual Contributions}
+All three members worked in every phase of the project. Table~\ref{tab:contrib} lists each
+member's contribution per phase.
+
+\textbf{Shared engineering decisions.} YOLO26n as a small detector that also runs in real time on
+a CPU; 960\,px input for small fire boxes; 2 frames/s sampling with a 3-hits-in-4\,s rule rather
+than single-frame alarms; the staged training lineage; selecting the final model on independent
+video once the dataset overlaps were found; fully offline inference.
+
+%=====================================================================
+\begin{thebibliography}{9}
+\bibitem{dfire} P.~V.~A.~B. de Ven\^ancio \emph{et al.}, ``An automatic fire
+detection system based on deep convolutional neural networks for low-power, resource-constrained
+devices,'' \emph{Neural Computing and Applications}, 2022.
+\bibitem{fasdd} M.~Wang \emph{et al.}, ``An open flame and smoke detection dataset for deep
+learning in remote sensing based fire detection,'' \emph{Geo-spatial Information Science},
+vol.~28, no.~2, pp.~511--526, 2025, doi:10.1080/10095020.2024.2347922.
+\bibitem{firesense} N.~Grammalidis, K.~Dimitropoulos, and E.~Cetin, ``FIRESENSE database of videos
+for flame and smoke detection,'' Zenodo, 2017, doi:10.5281/zenodo.836749.
+\bibitem{aau} C.~H. Bahnsen and T.~B. Moeslund, ``Rain removal in traffic surveillance: Does it
+matter?'' \emph{IEEE Trans. Intell. Transp. Syst.}, 2018, doi:10.1109/TITS.2018.2872502.
+\bibitem{kmu} B.~C. Ko \emph{et al.}, ``KMU Fire \& Smoke Database,'' Keimyung University CVPR Lab
+(academic use).
+\bibitem{rise} Y.-C. Hsu \emph{et al.}, ``Project RISE: Recognizing industrial smoke emissions,''
+in \emph{Proc. AAAI Conf. Artif. Intell.}, 2021.
+\bibitem{sentineledge} SentinelEdge dataset (BMD-45, UVH-26, IITM-HeTra, UA-DETRAC images),
+Hugging Face \texttt{kalyan1729/sentineledgedataset}.
+\bibitem{ultralytics} G.~Jocher \emph{et al.}, ``Ultralytics YOLO,'' v8.4.176. [Online].
+Available: \url{https://github.com/ultralytics/ultralytics}
+\end{thebibliography}
+
+\end{document}
