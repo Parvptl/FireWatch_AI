@@ -98,7 +98,7 @@ slurm-*.out
 Thumbs.db
 desktop.ini
 
-# --- Claude Code local settings ----------------------------------------------
+# --- Local editor/tool settings ----------------------------------------------
 .claude/settings.local.json
 
 models/

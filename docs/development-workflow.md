@@ -4,15 +4,15 @@ Code is written and tested on the Windows laptop, versioned on GitHub, and
 trained on the Bhavani GPU cluster through SLURM (once a trainer exists).
 
 ```
-laptop (Claude Code, tests) --push--> GitHub --pull--> cluster login node --sbatch--> gpu03 compute node
+laptop (edit and run tests) --push--> GitHub --pull--> cluster login node --sbatch--> gpu03 compute node
                                                                                            |
                        selected metrics / checkpoints <------- scp/rsync ------- ~/firewatch_runs/
 ```
 
 ## 1. Edit and test locally
 
-Claude Code edits source code in the local clone. Run the lightweight checks
-before committing:
+Edit the source code in the local clone. Run the lightweight checks before
+committing:
 
 ```bash
 .venv/Scripts/python -m pytest          # Windows Git Bash; use .venv/bin/python on Linux/macOS
@@ -137,6 +137,3 @@ keep in mind:
 - Commit from the cluster clone too, and push to GitHub so the laptop stays in sync
   (`git pull --ff-only` on the laptop).
 - Never keep diverging uncommitted edits in both places.
-- Running Claude Code on the cluster is a possible future step. It is not set up
-  here, and it would need the login node's internet access and the cluster's usage
-  policy to be checked first.
