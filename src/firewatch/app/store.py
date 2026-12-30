@@ -173,15 +173,46 @@ class Store:
         self.update_job(job_id, **fields)
 
     def recover_after_restart(self) -> int:
-        """Jobs left queued/running by a previous process cannot resume: mark them interrupted."""
+        """Jobs left queued/running by a previous process cannot resume: mark them interrupted.
+
+        Incidents (events) those jobs left ``active`` are marked ``interrupted``
+        (ended_by="server_restart") instead of staying "ongoing" forever. This is not a
+        clearance: the fire was never confirmed absent. Returns the number of jobs recovered.
+        """
+        now = utc_now()
         with self._lock:
-            cur = self._db.execute(
-                "UPDATE jobs SET status='interrupted', finished_at=?, "
-                "error=COALESCE(error, 'server stopped before the job finished') "
-                "WHERE status IN ('queued','running')",
-                (utc_now(),),
-            )
-            return cur.rowcount
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._db.execute(
+                    "UPDATE jobs SET status='interrupted', finished_at=?, "
+                    "error=COALESCE(error, 'server stopped before the job finished') "
+                    "WHERE status IN ('queued','running')",
+                    (now,),
+                )
+                n_jobs = cur.rowcount
+                stale = self._db.execute(
+                    "SELECT e.id, e.data FROM events e JOIN jobs j ON j.id = e.job_id "
+                    "WHERE e.status = 'active' AND j.status NOT IN ('queued','running')"
+                ).fetchall()
+                for row in stale:
+                    d = json.loads(row["data"])
+                    d.update(
+                        status="interrupted",
+                        ended_by="server_restart",
+                        end_s=d.get("last_seen_s"),
+                        end_frame=d.get("last_seen_frame"),
+                        interrupted_at=now,
+                    )
+                    self._db.execute(
+                        "UPDATE events SET status='interrupted', end_s=?, data=?, updated_at=? "
+                        "WHERE id=?",
+                        (d["end_s"], json.dumps(d), now, row["id"]),
+                    )
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return n_jobs
 
     def count_active(self) -> int:
         return self._rows("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')")[0][

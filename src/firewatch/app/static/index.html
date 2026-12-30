@@ -3,89 +3,324 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FireWatch</title>
+<meta name="color-scheme" content="dark">
+<title>FireWatch · Fire &amp; smoke video analytics</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23161f2c'/%3E%3Cpath d='M12 4.5c.8 2.6 3.8 4.1 3.8 7.9a3.8 3.8 0 0 1-7.6 0c0-1.5.6-2.6 1.5-3.4.2 1.3.8 2 1.7 2.4-.3-2.6-.1-4.9.6-6.9z' fill='%23f2553d'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<header>
-  <h1>FireWatch <span class="sub">fire &amp; smoke video analysis</span></h1>
-  <div id="health" class="health">checking service…</div>
-</header>
-<div id="banner" class="banner hidden"></div>
-<p class="note">Research prototype. Detections come from a model trained on D-Fire; software tests do not
-  establish detection performance on your cameras. Do not rely on it as a safety system.</p>
+<!-- Icon sprite (inline so it works offline and without extra requests) -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M12 3.2c.9 2.9 4.3 4.6 4.3 8.9a4.3 4.3 0 0 1-8.6 0c0-1.7.7-2.9 1.7-3.8.2 1.4.9 2.3 1.9 2.7-.3-2.9-.1-5.5.7-7.8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-overview" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="1.5"/><rect x="13.5" y="11" width="7" height="9.5" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 7.5 17.5 4l1.4 5.3L4.4 12.8z"/><path d="m8 12 1.3 4.5H5"/><path d="M5 14v5"/><path d="M19 9.5 21 9"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c.9 3 4.5 4.7 4.5 9.2a4.5 4.5 0 0 1-9 0c0-1.8.7-3 1.8-4 .2 1.5 1 2.4 2 2.8C10.9 8 11.1 5.4 12 3z"/></symbol>
+  <symbol id="i-smoke" viewBox="0 0 24 24"><path d="M4 14.5h10.5a3 3 0 1 0-2.9-3.8"/><path d="M4 18.5h7"/><path d="M14.5 18.5h5.5"/><path d="M6.5 10.5h3"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.7L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.7L20 16"/><path d="M20 20v-4h-4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 18.5h16"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5"/><path d="M12 17.2v.1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5"/><path d="m16 7 2.5 2.5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4.5l2 2H19a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 2.5v3M14.5 2.5v3M9.5 18.5v3M14.5 18.5v3M2.5 9.5h3M2.5 14.5h3M18.5 9.5h3M18.5 14.5h3"/></symbol>
+</svg>
 
-<section class="card" id="auth-card" hidden>
-  <h2>API token</h2>
-  <input id="token" type="password" placeholder="API token" autocomplete="off">
-  <button id="save-token">Save</button>
-</section>
+<a class="skip-link" href="#main">Skip to content</a>
 
-<section class="card">
-  <h2>Analyse a recorded video</h2>
-  <div class="row">
-    <label>Video in input directory
-      <select id="video-select"><option value="">loading…</option></select>
-    </label>
-    <button id="refresh-videos" class="secondary">Refresh list</button>
-    <button id="submit-video">Analyse</button>
-  </div>
-  <div class="row">
-    <label>Or upload an authorised video
-      <input id="upload-file" type="file" accept=".mp4,.avi,.mkv,.mov,.m4v">
-    </label>
-    <button id="upload-btn">Upload &amp; analyse</button>
-    <span id="upload-status" class="muted"></span>
-  </div>
-  <p class="muted" id="input-dir"></p>
-</section>
-
-<section class="card" id="stream-card" hidden>
-  <h2>Analyse a live stream (RTSP/HTTP)</h2>
-  <div class="row">
-    <input id="stream-url" type="text" placeholder="rtsp://user:pass@camera/stream" size="48">
-    <input id="stream-name" type="text" placeholder="name (optional)">
-    <label>max seconds (0 = until stopped) <input id="stream-max" type="number" min="0" value="0"></label>
-    <button id="stream-btn">Start</button>
-  </div>
-  <p class="muted">Credentials in the URL are not stored or shown; the job is labelled with host and path.</p>
-</section>
-
-<section class="card">
-  <h2>Jobs</h2>
-  <table id="jobs"><thead><tr>
-    <th>Created</th><th>Input</th><th>Status</th><th>Progress</th><th>Events</th><th>Alerts</th><th></th>
-  </tr></thead><tbody></tbody></table>
-</section>
-
-<section class="card hidden" id="detail">
-  <h2>Job <span id="d-id"></span> <button id="d-close" class="secondary">close</button></h2>
-  <div id="d-error" class="error hidden"></div>
-  <div id="d-warning" class="warning hidden"></div>
-  <div class="grid">
-    <div><h3>Input</h3><dl id="d-meta"></dl></div>
-    <div><h3>Detection summary</h3><table id="d-classes"><thead><tr>
-      <th>Class</th><th>Frames with detections</th><th>Boxes</th><th>Max confidence</th></tr></thead><tbody></tbody></table>
-      <dl id="d-summary"></dl>
+<div class="shell">
+  <aside class="sidebar" aria-label="Primary">
+    <div class="brand">
+      <span class="brand-mark"><svg><use href="#i-logo"/></svg></span>
+      <span class="brand-text"><strong>FireWatch</strong><small>Video analytics</small></span>
     </div>
-  </div>
-  <h3>Events</h3>
-  <table id="d-events"><thead><tr>
-    <th>Class</th><th>Status</th><th>Start</th><th>Alert</th><th>End</th><th>Duration</th>
-    <th>Frames</th><th>Peak conf</th><th>Alert frame</th><th>Peak frame</th></tr></thead><tbody></tbody></table>
-  <p id="d-noevents" class="muted hidden">No events were confirmed.</p>
-  <h3>Detections (first frames with boxes)</h3>
-  <table id="d-dets"><thead><tr><th>Frame</th><th>Time</th><th>Detections</th></tr></thead><tbody></tbody></table>
-  <p id="d-detcount" class="muted"></p>
-  <p id="d-video"></p>
-</section>
 
-<section class="card">
-  <h2>Alert history</h2>
-  <table id="alerts"><thead><tr>
-    <th>Raised</th><th>Input</th><th>Class</th><th>Video time</th><th>Confidence</th><th>Frame</th></tr></thead><tbody></tbody></table>
-  <p id="no-alerts" class="muted hidden">No alerts yet.</p>
-</section>
+    <nav class="nav">
+      <a href="#overview" data-nav="overview"><svg><use href="#i-overview"/></svg><span>Overview</span></a>
+      <a href="#analysis" data-nav="analysis"><svg><use href="#i-video"/></svg><span>Video analysis</span></a>
+      <a href="#streams" data-nav="streams"><svg><use href="#i-camera"/></svg><span>Live streams</span></a>
+      <a href="#alerts" data-nav="alerts"><svg><use href="#i-bell"/></svg><span>Alerts</span>
+        <span class="nav-badge hidden" id="alerts-badge" aria-label="new alerts"></span></a>
+    </nav>
+
+    <section class="sys" aria-label="System status" aria-live="polite">
+      <div class="sys-head">
+        <span class="sys-dot" id="sys-dot" data-state="unknown"></span>
+        <span id="sys-state">Connecting…</span>
+      </div>
+      <dl class="sys-list" id="sys-list"></dl>
+      <button type="button" class="sys-token hidden" id="sys-token-btn" data-action="open-token">
+        <svg><use href="#i-key"/></svg><span>API token</span></button>
+    </section>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="page-title">Overview</h1>
+        <p id="page-sub" class="topbar-sub"></p>
+      </div>
+      <p class="disclaimer" title="Detections are produced by a model trained on the D-Fire dataset. Software tests do not establish detection performance on your cameras.">
+        <svg><use href="#i-alert"/></svg>Model detections, not confirmed fires · not a certified safety system
+      </p>
+    </header>
+
+    <div id="banner" class="banner hidden" role="alert">
+      <svg><use href="#i-alert"/></svg><span id="banner-text"></span>
+      <button type="button" class="icon-btn" data-action="dismiss-banner" aria-label="Dismiss"><svg><use href="#i-x"/></svg></button>
+    </div>
+
+    <main id="main" tabindex="-1">
+      <!-- ============ Overview ============ -->
+      <section class="view" data-view="overview" aria-labelledby="page-title">
+        <div class="stats" id="ov-stats"></div>
+        <div class="split">
+          <section class="panel">
+            <header class="panel-head"><h2>Recent jobs</h2><a href="#analysis" class="link">All jobs</a></header>
+            <div id="ov-jobs" class="list"></div>
+          </section>
+          <section class="panel">
+            <header class="panel-head"><h2>Recent alerts</h2><a href="#alerts" class="link">Alert history</a></header>
+            <div id="ov-alerts" class="list"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <header class="panel-head"><h2>Detection model</h2></header>
+          <dl class="kv kv-grid" id="ov-model"></dl>
+        </section>
+      </section>
+
+      <!-- ============ Video analysis ============ -->
+      <section class="view" data-view="analysis" hidden>
+        <div class="split split-wide">
+          <section class="panel">
+            <header class="panel-head"><h2>Upload a video</h2></header>
+            <label class="dropzone" id="dropzone" for="upload-file">
+              <input id="upload-file" type="file" class="visually-hidden" aria-describedby="upload-hint">
+              <svg class="dz-icon"><use href="#i-upload"/></svg>
+              <span class="dz-title"><strong>Drop a video here</strong> or <span class="link">browse files</span></span>
+              <span class="dz-hint" id="upload-hint">Loading upload limits…</span>
+            </label>
+            <div class="file-card hidden" id="file-card">
+              <svg><use href="#i-video"/></svg>
+              <div class="file-meta"><strong id="file-name"></strong><span id="file-size" class="muted"></span></div>
+              <button type="button" class="icon-btn" data-action="clear-file" aria-label="Remove selected file"><svg><use href="#i-x"/></svg></button>
+            </div>
+            <div class="progress-block hidden" id="upload-progress" aria-live="polite">
+              <div class="progress"><span id="upload-bar"></span></div>
+              <span id="upload-text" class="muted small"></span>
+            </div>
+            <div class="form-actions">
+              <label class="check"><input type="checkbox" id="upload-autostart" checked> Start analysis when the upload finishes</label>
+              <button type="button" class="btn primary" id="upload-btn" data-action="upload" disabled>
+                <svg><use href="#i-upload"/></svg><span>Upload &amp; analyse</span></button>
+            </div>
+            <p class="inline-msg hidden" id="upload-msg" role="status"></p>
+            <p class="muted small">Only upload footage you are authorised to process. Uploads are stored in the input directory under <code>uploads/</code>.</p>
+          </section>
+
+          <section class="panel">
+            <header class="panel-head"><h2>From the input directory</h2>
+              <button type="button" class="btn ghost sm" data-action="refresh-videos"><svg><use href="#i-refresh"/></svg><span>Refresh</span></button>
+            </header>
+            <p class="muted small path" id="input-dir"><svg><use href="#i-folder"/></svg><span>Loading…</span></p>
+            <div class="field">
+              <label for="video-filter">Find a video</label>
+              <div class="input-icon"><svg><use href="#i-search"/></svg>
+                <input id="video-filter" type="search" placeholder="Filter by file name" autocomplete="off"></div>
+            </div>
+            <div class="video-list" id="video-list" role="listbox" aria-label="Videos in the input directory" tabindex="0"></div>
+            <div class="form-actions">
+              <span class="muted small" id="video-selected">No video selected</span>
+              <button type="button" class="btn primary" id="analyse-btn" data-action="analyse-selected" disabled>
+                <svg><use href="#i-play"/></svg><span>Start analysis</span></button>
+            </div>
+            <p class="inline-msg hidden" id="analyse-msg" role="status"></p>
+          </section>
+        </div>
+
+        <section class="panel">
+          <header class="panel-head"><h2>Analysis jobs</h2>
+            <div class="seg" role="group" aria-label="Filter jobs by status" id="job-filter">
+              <button type="button" data-filter="all" aria-pressed="true">All</button>
+              <button type="button" data-filter="active" aria-pressed="false">Active</button>
+              <button type="button" data-filter="completed" aria-pressed="false">Completed</button>
+              <button type="button" data-filter="problem" aria-pressed="false">Failed / stopped</button>
+            </div>
+          </header>
+          <div class="table-wrap"><table class="table" id="jobs-table">
+            <thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Progress</th>
+              <th scope="col" class="num">Events</th><th scope="col" class="num">Alerts</th><th scope="col">Created</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <tbody></tbody></table></div>
+          <div class="empty hidden" id="jobs-empty"></div>
+        </section>
+      </section>
+
+      <!-- ============ Live streams ============ -->
+      <section class="view" data-view="streams" hidden>
+        <div class="split split-wide">
+          <section class="panel">
+            <header class="panel-head"><h2>Start stream analysis</h2></header>
+            <div class="callout warn hidden" id="stream-disabled">
+              <svg><use href="#i-alert"/></svg>
+              <p>Stream analysis is disabled on this server (<code>stream.enabled</code> or <code>stream.max_concurrent</code> in <code>configs/app.yaml</code>).</p>
+            </div>
+            <form id="stream-form" novalidate>
+              <div class="field">
+                <label for="stream-url">Stream URL <span class="req" aria-hidden="true">*</span></label>
+                <input id="stream-url" type="url" inputmode="url" required autocomplete="off" spellcheck="false"
+                       placeholder="rtsp://camera.local:554/stream1" aria-describedby="stream-url-help stream-url-err">
+                <p class="help" id="stream-url-help">Allowed schemes: <span id="stream-schemes">…</span>. Examples:
+                  <code>rtsp://192.168.1.20:554/Streaming/Channels/101</code>, <code>http://host:8080/video.mjpg</code>.
+                  Credentials in the URL are sent to the server once and are never shown or stored by this page.</p>
+                <p class="field-err hidden" id="stream-url-err"></p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="stream-name">Source name <span class="muted">(optional)</span></label>
+                  <input id="stream-name" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Warehouse dock cam 2" aria-describedby="stream-name-err">
+                  <p class="field-err hidden" id="stream-name-err"></p>
+                </div>
+                <div class="field">
+                  <label for="stream-duration">Duration</label>
+                  <select id="stream-duration">
+                    <option value="0">Until stopped</option>
+                    <option value="300">5 minutes</option>
+                    <option value="1800">30 minutes</option>
+                    <option value="3600">1 hour</option>
+                    <option value="custom">Custom (seconds)…</option>
+                  </select>
+                </div>
+                <div class="field hidden" id="stream-custom-wrap">
+                  <label for="stream-custom">Seconds</label>
+                  <input id="stream-custom" type="number" min="1" step="1" inputmode="numeric" aria-describedby="stream-custom-err">
+                  <p class="field-err hidden" id="stream-custom-err"></p>
+                </div>
+              </div>
+              <div class="form-actions">
+                <span class="muted small" id="stream-capacity"></span>
+                <button type="submit" class="btn primary" id="stream-start"><svg><use href="#i-play"/></svg><span>Start</span></button>
+              </div>
+              <p class="inline-msg hidden" id="stream-msg" role="status"></p>
+            </form>
+          </section>
+
+          <section class="panel">
+            <header class="panel-head"><h2>Active streams</h2></header>
+            <div id="streams-active" class="list"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <header class="panel-head"><h2>Stream history</h2></header>
+          <div class="table-wrap"><table class="table" id="streams-table">
+            <thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col" class="num">Frames analysed</th>
+              <th scope="col">Analysed time</th><th scope="col" class="num">Events</th><th scope="col" class="num">Alerts</th><th scope="col">Started</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+            <tbody></tbody></table></div>
+          <div class="empty hidden" id="streams-empty"></div>
+        </section>
+      </section>
+
+      <!-- ============ Alerts ============ -->
+      <section class="view" data-view="alerts" hidden>
+        <section class="panel">
+          <div class="toolbar">
+            <div class="seg" role="group" aria-label="Filter by class" id="alert-class">
+              <button type="button" data-cls="all" aria-pressed="true">All</button>
+              <button type="button" data-cls="fire" aria-pressed="false"><svg><use href="#i-flame"/></svg>Fire</button>
+              <button type="button" data-cls="smoke" aria-pressed="false"><svg><use href="#i-smoke"/></svg>Smoke</button>
+            </div>
+            <div class="field inline">
+              <label for="alert-source">Source</label>
+              <select id="alert-source"><option value="">All sources</option></select>
+            </div>
+            <div class="field inline">
+              <label for="alert-minconf">Min. confidence</label>
+              <select id="alert-minconf"><option value="0">Any</option><option value="0.5">≥ 0.50</option>
+                <option value="0.7">≥ 0.70</option><option value="0.85">≥ 0.85</option></select>
+            </div>
+            <div class="field inline">
+              <label for="alert-sort">Sort</label>
+              <select id="alert-sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+                <option value="confidence">Highest confidence</option><option value="videotime">Video time</option></select>
+            </div>
+            <span class="muted small toolbar-count" id="alert-count" aria-live="polite"></span>
+          </div>
+          <p class="callout info"><svg><use href="#i-alert"/></svg>
+            <span>Each alert marks a confirmed <em>model detection</em> event (several detections within the activation window). Check the footage before acting.</span></p>
+          <div class="table-wrap"><table class="table alerts-table" id="alerts-table">
+            <thead><tr><th scope="col">Detection</th><th scope="col">Source</th><th scope="col">Confidence</th><th scope="col">Video time</th>
+              <th scope="col">Frame</th><th scope="col">Raised</th><th scope="col">Job</th></tr></thead>
+            <tbody></tbody></table></div>
+          <div class="empty hidden" id="alerts-empty"></div>
+        </section>
+      </section>
+
+      <!-- ============ Job detail ============ -->
+      <section class="view" data-view="job" hidden>
+        <a href="#analysis" class="back-link" id="job-back"><svg><use href="#i-back"/></svg><span>Back</span></a>
+        <div id="job-head" class="panel job-head"></div>
+        <div id="job-callouts"></div>
+        <div class="split split-media">
+          <section class="panel" id="job-media"></section>
+          <section class="panel">
+            <header class="panel-head"><h2>Detection summary</h2></header>
+            <div id="job-classes"></div>
+            <dl class="kv" id="job-summary"></dl>
+          </section>
+        </div>
+        <section class="panel">
+          <header class="panel-head"><h2>Events</h2><span class="muted small" id="job-events-count"></span></header>
+          <div id="job-timeline"></div>
+          <div class="table-wrap"><table class="table" id="job-events">
+            <thead><tr><th scope="col">Detection</th><th scope="col">Status</th><th scope="col">Start</th><th scope="col">Alert</th>
+              <th scope="col">End</th><th scope="col">Duration</th><th scope="col" class="num">Frames</th><th scope="col">Peak / mean conf.</th>
+              <th scope="col">Key frames</th></tr></thead>
+            <tbody></tbody></table></div>
+          <div class="empty hidden" id="job-events-empty"></div>
+        </section>
+        <div class="split">
+          <section class="panel">
+            <header class="panel-head"><h2>Source &amp; run</h2></header>
+            <dl class="kv" id="job-meta"></dl>
+          </section>
+          <section class="panel">
+            <header class="panel-head"><h2>Frames with detections</h2><span class="muted small" id="job-dets-count" aria-live="polite"></span></header>
+            <p class="muted small">Every analysed frame with a fire/smoke box, newest first. Faded boxes are below the event threshold and do not count towards incidents.</p>
+            <div class="table-wrap scroll-y"><table class="table compact" id="job-dets">
+              <thead><tr><th scope="col" class="num">Frame</th><th scope="col">Time</th><th scope="col">Recorded</th><th scope="col">Detections</th><th scope="col">Incident</th></tr></thead>
+              <tbody></tbody></table></div>
+            <div class="form-actions"><a class="link small" id="job-dets-json" target="_blank" rel="noopener">Open full JSON</a>
+              <button type="button" class="btn ghost sm hidden" id="job-dets-more" data-action="more-dets">Load older</button></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="assertive" aria-atomic="false"></div>
+
+<dialog id="token-dialog" aria-labelledby="token-title">
+  <form method="dialog" id="token-form">
+    <h2 id="token-title"><svg><use href="#i-key"/></svg>API token required</h2>
+    <p class="muted">This server requires an API token (<code>api.token</code> / <code>FIREWATCH_API_TOKEN</code>). It is kept in this browser's local storage.</p>
+    <div class="field"><label for="token">Token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false"></div>
+    <div class="form-actions">
+      <button type="button" class="btn ghost" data-action="close-token">Cancel</button>
+      <button type="submit" class="btn primary" id="save-token">Save token</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="/static/app.js"></script>
 </body>
 </html>

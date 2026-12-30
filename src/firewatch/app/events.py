@@ -6,13 +6,23 @@ Each class is tracked independently with a small state machine:
     candidate -> active      ``activate_hits`` qualifying frames within ``activate_window_s``;
                              an alert is raised once, at activation (unless within the cooldown)
     candidate -> idle        no qualifying frame for ``activate_window_s`` (discarded, no alert)
-    active -> resolved       no qualifying frame for ``resolve_gap_s`` (end = last detection)
-    end of input             active -> resolved (ended_by="end_of_input"); candidates discarded
+    active -> resolved       no qualifying frame for ``resolve_gap_s`` (end = last detection):
+                             a confirmed clearance, ended_by="gap"
+    end of a recorded video  active -> resolved (ended_by="end_of_input"); candidates discarded
+    analysis stopped early   active -> interrupted (ended_by="stopped", "error", "stream_lost",
+                             "stream_ended"; set by the pipeline, or "server_restart" by the
+                             store after a crash): fire was NOT confirmed cleared
 
 Times are seconds on the input's own clock (video position for files, elapsed time for streams).
-The aggregator never emits more than one alert per event, and no alert for a class within
-``alert_cooldown_s`` of that class's previous alert (the event is still recorded, with
-``alert_suppressed=True``).
+
+Alert policy: every confirmed event (incident) raises exactly one alert, at activation, and
+nothing else does. Because a class has at most one open event, and a resolved event only ends
+after ``resolve_gap_s`` without a qualifying detection, alerts for one class are always separated
+by a clearance plus a fresh confirmation; continuous fire never produces repeated alerts.
+``alert_cooldown_s`` used to suppress the alert of a new incident that started soon after the
+previous alert; it is still accepted in configs for compatibility but no longer suppresses
+anything here (``alert_suppressed`` stays in the event record, always False for new events).
+The ``infer.py`` command line applies its own ``alarm.cooldown_s`` on top of these alerts.
 """
 
 from __future__ import annotations
@@ -28,7 +38,7 @@ from firewatch.app.detector import Detection
 class Event:
     event_id: str
     class_name: str
-    status: str  # candidate | active | resolved | discarded
+    status: str  # candidate | active | resolved | interrupted | discarded
     start_s: float
     start_frame: int
     last_seen_s: float
@@ -62,6 +72,7 @@ class Event:
             "end_s": None if self.end_s is None else round(self.end_s, 3),
             "end_frame": self.end_frame,
             "last_seen_s": round(self.last_seen_s, 3),
+            "last_seen_frame": self.last_seen_frame,
             "ended_by": self.ended_by,
             "hit_frames": self.hit_frames,
             "mean_confidence": round(self.mean_confidence, 4),
@@ -107,7 +118,6 @@ class EventAggregator:
         self.cfg = cfg
         self.class_names = list(class_names)
         self._open: dict[str, Event] = {}
-        self._last_alert_s: dict[str, float] = {}
         self._counters = {"e": itertools.count(1), "a": itertools.count(1)}
         self._prefix = id_prefix
         self.events: list[Event] = []  # every activated event (active or resolved), in order
@@ -171,28 +181,27 @@ class EventAggregator:
                     ev.recent_hits = []
                     self.events.append(ev)
                     out.activated.append(ev)
-                    last = self._last_alert_s.get(cls)
-                    if last is not None and t - last < self.cfg.alert_cooldown_s:
-                        ev.alert_suppressed = True
-                    else:
-                        alert = Alert(
-                            self._new_id("a"), ev.event_id, cls, t, frame_index, det.confidence
-                        )
-                        self._last_alert_s[cls] = t
-                        self.alerts.append(alert)
-                        out.alerts.append(alert)
+                    alert = Alert(
+                        self._new_id("a"), ev.event_id, cls, t, frame_index, det.confidence
+                    )
+                    self.alerts.append(alert)
+                    out.alerts.append(alert)
         return out
 
     def _resolve(self, ev: Event, reason: str) -> None:
-        ev.status = "resolved"
+        ev.status = "resolved" if reason in ("gap", "end_of_input") else "interrupted"
         ev.end_s, ev.end_frame, ev.ended_by = ev.last_seen_s, ev.last_seen_frame, reason
 
-    def finish(self) -> list[Event]:
-        """End of input: resolve active events, discard candidates. Returns newly resolved."""
+    def finish(self, ended_by: str = "end_of_input") -> list[Event]:
+        """Close active events and discard candidates; returns the newly closed events.
+
+        ``ended_by="end_of_input"`` (a recorded video ended) resolves them as before; any other
+        reason (analysis stopped, failed or the stream ended) marks them ``interrupted``.
+        """
         resolved = []
         for cls, ev in list(self._open.items()):
             if ev.status == "active":
-                self._resolve(ev, "end_of_input")
+                self._resolve(ev, ended_by)
                 resolved.append(ev)
             else:
                 ev.status = "discarded"
@@ -202,3 +211,8 @@ class EventAggregator:
 
     def open_events(self) -> list[Event]:
         return [e for e in self._open.values() if e.status == "active"]
+
+    def active_event_id(self, class_name: str) -> str | None:
+        """ID of the class's confirmed open event, or None (no event, or still a candidate)."""
+        ev = self._open.get(class_name)
+        return ev.event_id if ev is not None and ev.status == "active" else None

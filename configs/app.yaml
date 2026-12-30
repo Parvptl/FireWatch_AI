@@ -28,7 +28,7 @@ events:
   activate_hits: 3       # frames with a detection needed to confirm an event...
   activate_window_s: 4.0 # ...within this many seconds
   resolve_gap_s: 10.0    # an event ends after this long without a detection
-  alert_cooldown_s: 30.0 # no repeated alert for the same class within this time
+  # alert_cooldown_s is deprecated and ignored: every confirmed new incident raises one alert
 
 stream:
   enabled: true          # RTSP/HTTP streams via OpenCV/FFmpeg (not validated on a real camera yet)

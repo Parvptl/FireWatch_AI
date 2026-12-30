@@ -103,6 +103,19 @@ def test_outputs_and_alarm_timing(tmp_path):
     assert summary["total_runtime_s"] is not None and summary["errors"] == []
 
 
+def test_cooldown_suppresses_alarm_but_keeps_event(tmp_path):
+    """Fires confirmed at 1, 16 and 41 s: the second falls within 30 s of the first alarm."""
+    bright = [*range(0, 15), *range(150, 165), *range(400, 415)]
+    vid = write_video(tmp_path / "v.avi", n=420, fps=10.0, bright=bright)
+    out = tmp_path / "out"
+    s = run(str(vid), cfg_file(tmp_path), out, detector=Bright(), install_signal_handlers=False)
+    alarms = read_jsonl(out / "alarms.jsonl")
+    assert [a["decision_timestamp_s"] for a in alarms] == [1.0, 41.0]
+    assert s["alarms_by_label"] == {"fire": 2}
+    events = read_jsonl(out / "events.jsonl")
+    assert [e["alert_suppressed"] for e in events] == [False, True, False]
+
+
 def test_every_frame_when_sample_fps_zero(tmp_path):
     vid = write_video(tmp_path / "v.avi", n=12, fps=10.0)
     det = Bright()

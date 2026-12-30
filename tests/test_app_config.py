@@ -72,3 +72,9 @@ def test_data_dir_inside_repo_rejected(tmp_path):
 def test_missing_config_file(tmp_path):
     with pytest.raises(ConfigError, match="not found"):
         load_app_config(tmp_path / "missing.yaml")
+
+
+def test_legacy_alert_cooldown_still_loads(tmp_path):
+    # older configs set events.alert_cooldown_s; it must keep loading (it is now ignored)
+    cfg = make_config(tmp_path, events={"alert_cooldown_s": 30.0})
+    assert cfg.events.alert_cooldown_s == 30.0

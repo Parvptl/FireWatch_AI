@@ -11,10 +11,27 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 
 class SourceError(RuntimeError):
     """The input cannot be opened or decoded."""
+
+
+def redact_url(url: str) -> str:
+    """Stream URL safe for messages that are stored and shown: no credentials, no query string."""
+    try:
+        p = urlsplit(url)
+        host = p.hostname or ""
+        port = p.port
+    except ValueError:
+        return "<invalid URL>"
+    if ":" in host:  # IPv6 literal
+        host = f"[{host}]"
+    netloc = host + (f":{port}" if port else "")
+    if p.username is not None or p.password is not None:
+        netloc = "***@" + netloc
+    return urlunsplit((p.scheme, netloc, p.path, "***" if p.query else "", ""))
 
 
 @dataclass
@@ -142,6 +159,7 @@ class StreamSource:
         self.warning: str | None = None
         self.expected_frames = None
         self.reconnects = 0
+        self.lost = False  # True when reconnecting failed after frames had been analysed
 
     def _open(self):
         cv2 = _cv2()
@@ -170,7 +188,7 @@ class StreamSource:
                 return
             cap = self._open()
         if cap is None:
-            raise SourceError(f"cannot open stream {self.url}")
+            raise SourceError(f"cannot open stream {redact_url(self.url)}")
         try:
             while stop is None or not stop.is_set():
                 if self.max_duration_s and last_t >= self.max_duration_s:
@@ -187,9 +205,10 @@ class StreamSource:
                             return
                         cap = self._open()
                     if cap is None:
+                        self.lost = True
                         self.warning = f"stream lost after {emitted} analysed frames"
                         if emitted == 0:
-                            raise SourceError(f"stream {self.url} produced no frames")
+                            raise SourceError(f"stream {redact_url(self.url)} produced no frames")
                         return
                     continue
                 failures = 0

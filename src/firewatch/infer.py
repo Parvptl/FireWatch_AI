@@ -597,6 +597,7 @@ def _run_one(src, sid, cfg, detector, stop, pred_w, alarm_w, event_w) -> dict:
             else iter_video_file(src, cfg.sample_fps, stats, stop)
         )
         last_ts = None
+        last_alarm_s: dict[str, float] = {}  # per class, for alarm.cooldown_s
         for idx, ts, img in frames:
             dets = detector.predict(img)
             pred_w.write(
@@ -617,6 +618,12 @@ def _run_one(src, sid, cfg, detector, stop, pred_w, alarm_w, event_w) -> dict:
             upd = agg.update(ts, int(idx), dets)
             for al in upd.alerts:
                 ev = next(e for e in upd.activated if e.event_id == al.event_id)
+                # The aggregator alerts on every confirmed event; the cooldown is applied here.
+                prev = last_alarm_s.get(al.class_name)
+                if prev is not None and al.time_s - prev < cfg.events.alert_cooldown_s:
+                    ev.alert_suppressed = True
+                    continue
+                last_alarm_s[al.class_name] = al.time_s
                 label = cfg.label_map.get(al.class_name, al.class_name)
                 alarm_w.write(
                     {

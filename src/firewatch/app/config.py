@@ -55,7 +55,9 @@ class EventConfig:
     activate_hits: int = 3  # analysed frames with a detection needed to confirm an event...
     activate_window_s: float = 4.0  # ...within this many seconds
     resolve_gap_s: float = 10.0  # an active event ends after this long without a detection
-    alert_cooldown_s: float = 30.0  # no new alert for a class within this time after an alert
+    # Deprecated, ignored: every confirmed new incident raises its own alert (see events.py).
+    # Kept so existing config files that set it still load.
+    alert_cooldown_s: float = 0.0
 
 
 @dataclass
