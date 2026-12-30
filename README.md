@@ -10,6 +10,25 @@ Parv Patel, Mayank Tewatia, Kokane Pratik. Report: [`report/REPORT.pdf`](report/
 > [report](report/REPORT.pdf); the first training campaign is in the
 > [experiment summary](docs/experiment-summary-2026-10.md).
 
+## Results: fewer false alarms on traffic cameras
+
+Vehicle lights and wet-road reflections at night look like fire to our detector trained only on
+D-Fire. Retraining in stages, with a larger fire dataset and fire-free traffic images, cut false
+positives on 6,275 held-out traffic-CCTV images from 17.9% to 0.27%:
+
+| Training stage | Images with a false positive | Rate | 95% CI |
+|---|--:|--:|--:|
+| 1. D-Fire | 1,121 | 17.9% | 7.7–30.9% |
+| 2. + AAU fire-free traffic images | 704 | 11.2% | 5.0–19.6% |
+| 3. + FASDD | 47 | 0.75% | 0.32–1.22% |
+| **4. + SentinelEdge fire-free traffic images (final model)** | **17** | **0.27%** | 0.03–0.56% |
+
+A false positive is an image with at least one fire or smoke box at confidence ≥ 0.35. These are
+single-image rates, before the 3-hits-in-4-s alarm rule. The held-out images come from different
+cameras than the stage 4 training images, but from the same camera networks, so the last row is partly
+in-domain. The final model is still weak on white steam and industrial emissions, which it often
+reports as smoke. The [report](report/REPORT.pdf) has the video-level results and failure cases.
+
 ## Submission quick start
 
 ### Requirements
